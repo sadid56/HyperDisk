@@ -35,3 +35,35 @@ export function getFullPath(nodeId: number, flatNodes: FileNode[]): string {
   }
   return fullPath;
 }
+
+export function getPathBasename(fullPath: string): string {
+  if (!fullPath) return "";
+  const trimmed = fullPath.replace(/[\\/]+$/, "");
+  if (!trimmed) return fullPath;
+  const lastSep = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  return lastSep >= 0 ? trimmed.slice(lastSep + 1) : trimmed;
+}
+
+export function getPathDirname(fullPath: string): string | null {
+  if (!fullPath) return null;
+  const trimmed = fullPath.replace(/[\\/]+$/, "");
+  const lastSep = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  if (lastSep <= 0) return null;
+  const dir = trimmed.slice(0, lastSep);
+  return /^[A-Za-z]:$/.test(dir) ? `${dir}\\` : dir;
+}
+
+export function shortenPath(fullPath: string): string {
+  const unixMatch =
+    fullPath.match(/^\/Users\/[^/]+(.*)$/) || fullPath.match(/^\/home\/[^/]+(.*)$/);
+  if (unixMatch) return `~${unixMatch[1]}`;
+
+  const winMatch = fullPath.match(/^[A-Za-z]:\\Users\\[^\\]+(.*)$/);
+  if (winMatch) return `~${winMatch[1]}`;
+
+  return fullPath;
+}
+
+export function isMacPlatform(): boolean {
+  return typeof navigator !== "undefined" && navigator.userAgent.toLowerCase().includes("mac");
+}

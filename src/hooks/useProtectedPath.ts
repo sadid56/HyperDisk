@@ -1,34 +1,38 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useCallback } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { invoke } from '@tauri-apps/api/core';
 
 export function useProtectedPath(path?: string) {
-  const [isProtected, setIsProtected] = useState<boolean>(false);
-  const [loading, setLoading] = useState<boolean>(false);
+  const queryClient = useQueryClient();
 
-  const checkPath = useCallback(async (targetPath: string) => {
-    setLoading(true);
-    try {
-      const res = await invoke<boolean>('check_is_protected_path', { targetPath });
-      setIsProtected(res);
-      return res;
-    } catch (err) {
-      console.error('Failed to check protected path status:', err);
-      setIsProtected(false);
-      return false;
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const { data: isProtected = true, isPending } = useQuery({
+    queryKey: ['protected-path', path],
+    queryFn: async () => {
+      try {
+        return await invoke<boolean>('check_is_protected_path', { targetPath: path });
+      } catch (err) {
+        console.error('Failed to check protected path status:', err);
+        throw err;
+      }
+    },
+    enabled: Boolean(path),
+    staleTime: Infinity,
+  });
 
-  useEffect(() => {
-    if (path) {
-      checkPath(path);
-    }
-  }, [path, checkPath]);
+  const checkPath = useCallback(
+    async (targetPath: string) => {
+      return queryClient.fetchQuery({
+        queryKey: ['protected-path', targetPath],
+        queryFn: () => invoke<boolean>('check_is_protected_path', { targetPath }),
+        staleTime: Infinity,
+      });
+    },
+    [queryClient],
+  );
 
   return {
     isProtected,
-    loading,
+    loading: Boolean(path) && isPending,
     checkPath,
   };
 }

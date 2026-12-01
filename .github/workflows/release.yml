@@ -2,11 +2,127 @@ name: "Publish HyperDisk Release"
 
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Version bump type"
+        required: false
+        default: "patch"
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+
+concurrency:
+  group: release-pipeline
+  cancel-in-progress: false
 
 jobs:
+  prepare-release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      version: ${{ steps.resolve.outputs.version }}
+      should_release: ${{ steps.resolve.outputs.should_release }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve or create release tag
+        id: resolve
+        shell: bash
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${{ github.ref_name }}"
+            VERSION="${TAG#v}"
+            echo "Triggered by manual tag: $TAG"
+            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+            echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "${{ github.event_name }}" = "push" ]; then
+            COMMIT_MSG="$(git log -1 --pretty=%B)"
+
+            if echo "$COMMIT_MSG" | grep -qiE '\[skip release\]'; then
+              echo "Skipping release due to [skip release] in commit message."
+              echo "should_release=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+
+            EXISTING_TAGS="$(git tag --points-at HEAD --list 'v*')"
+            if [ -n "$EXISTING_TAGS" ]; then
+              echo "HEAD already has release tag(s): $EXISTING_TAGS. Skipping auto-tag to prevent duplicate release."
+              echo "should_release=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+
+          LATEST_TAG="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)"
+          if [ -z "$LATEST_TAG" ]; then
+            LATEST_TAG="v0.0.0"
+          fi
+
+          BASE_VERSION="${LATEST_TAG#v}"
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$BASE_VERSION"
+          MAJOR="${MAJOR:-0}"
+          MINOR="${MINOR:-0}"
+          PATCH="${PATCH:-0}"
+
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            BUMP="${{ inputs.bump || 'patch' }}"
+          else
+            COMMIT_MSG="$(git log -1 --pretty=%B)"
+            if echo "$COMMIT_MSG" | grep -qiE '\[major\]|BREAKING CHANGE'; then
+              BUMP="major"
+            elif echo "$COMMIT_MSG" | grep -qiE '\[minor\]'; then
+              BUMP="minor"
+            else
+              BUMP="patch"
+            fi
+          fi
+
+          case "$BUMP" in
+            major)
+              MAJOR=$((MAJOR + 1))
+              MINOR=0
+              PATCH=0
+              ;;
+            minor)
+              MINOR=$((MINOR + 1))
+              PATCH=0
+              ;;
+            *)
+              PATCH=$((PATCH + 1))
+              ;;
+          esac
+
+          NEXT_VERSION="${MAJOR}.${MINOR}.${PATCH}"
+          NEXT_TAG="v${NEXT_VERSION}"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -a "$NEXT_TAG" -m "Release $NEXT_TAG"
+          git push origin "$NEXT_TAG"
+
+          echo "Created and pushed release tag: $NEXT_TAG"
+          echo "tag=$NEXT_TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$NEXT_VERSION" >> "$GITHUB_OUTPUT"
+          echo "should_release=true" >> "$GITHUB_OUTPUT"
+
   publish-tauri:
+    needs: prepare-release
+    if: needs.prepare-release.outputs.should_release == 'true'
     permissions:
       contents: write
 
@@ -32,8 +148,10 @@ jobs:
     runs-on: ${{ matrix.platform }}
 
     steps:
-      - name: Checkout repository
+      - name: Checkout tagged release
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare-release.outputs.tag }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -45,38 +163,44 @@ jobs:
         with:
           version: 11
 
-      - name: Sync version from git tag
+      - name: Sync version from resolved release tag
         shell: bash
+        env:
+          VERSION: ${{ needs.prepare-release.outputs.version }}
+          UPDATER_PUBLIC_KEY: ${{ vars.TAURI_SIGNING_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
-          # Strip 'v' prefix from tag (v2.1.0 -> 2.1.0)
-          VERSION="${GITHUB_REF_NAME#v}"
           echo "Syncing version to: $VERSION"
 
-          # Update package.json using node (cross-platform safe)
-          node -e "
-            const fs = require('fs');
-            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
-            pkg.version = '$VERSION';
-            fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
-          "
+          node -e '
+            const fs = require("fs");
+            const version = process.env.VERSION;
+            const hasSigningKey = Boolean(process.env.TAURI_SIGNING_PRIVATE_KEY);
 
-          # Update src-tauri/tauri.conf.json using node
-          node -e "
-            const fs = require('fs');
-            const conf = JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json', 'utf8'));
-            conf.version = '$VERSION';
-            fs.writeFileSync('src-tauri/tauri.conf.json', JSON.stringify(conf, null, 2) + '\n');
-          "
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            pkg.version = version;
+            fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
 
-          # Update src-tauri/Cargo.toml (simple line replacement)
-          node -e "
-            const fs = require('fs');
-            let toml = fs.readFileSync('src-tauri/Cargo.toml', 'utf8');
-            toml = toml.replace(/^version = \".*\"/m, 'version = \"$VERSION\"');
-            fs.writeFileSync('src-tauri/Cargo.toml', toml);
-          "
+            const conf = JSON.parse(fs.readFileSync("src-tauri/tauri.conf.json", "utf8"));
+            conf.version = version;
+            if (hasSigningKey) {
+              const publicKey = (process.env.UPDATER_PUBLIC_KEY || "").trim();
+              const lines = Buffer.from(publicKey, "base64").toString("utf8").trim().split(/\r?\n/);
+              if (lines.length !== 2 || Buffer.from(lines[1], "base64").length !== 42) {
+                throw new Error("Configure TAURI_SIGNING_PUBLIC_KEY with the public key matching the updater signing secret.");
+              }
+              conf.plugins.updater.pubkey = publicKey;
+              conf.bundle = conf.bundle || {};
+              conf.bundle.createUpdaterArtifacts = true;
+            }
+            fs.writeFileSync("src-tauri/tauri.conf.json", JSON.stringify(conf, null, 2) + "\n");
 
-          echo "✅ All config files updated to version $VERSION"
+            let toml = fs.readFileSync("src-tauri/Cargo.toml", "utf8");
+            toml = toml.replace(/^version = ".*"/m, `version = "${version}"`);
+            fs.writeFileSync("src-tauri/Cargo.toml", toml);
+          '
+
+          echo "All config files synced to version $VERSION"
 
       - name: Install Rust Toolchain & Target
         uses: dtolnay/rust-toolchain@stable
@@ -96,13 +220,20 @@ jobs:
       - name: Install Node Dependencies
         run: pnpm install --no-frozen-lockfile
 
+      - name: Test frontend and native scanner
+        run: |
+          pnpm check
+          cargo test --manifest-path src-tauri/Cargo.toml
+
       - name: Build & Publish Release Artifacts
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          tagName: v__VERSION__
-          releaseName: "HyperDisk v__VERSION__"
+          tagName: ${{ needs.prepare-release.outputs.tag }}
+          releaseName: "HyperDisk ${{ needs.prepare-release.outputs.tag }}"
           releaseBody: "Official HyperDisk Production Release for Linux, Windows, and macOS."
           releaseDraft: false
           prerelease: false

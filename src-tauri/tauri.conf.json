@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "HyperDisk",
-  "version": "2.1.0",
+  "version": "../package.json",
   "identifier": "com.hyperdisk",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -24,7 +24,7 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost https://api.github.com; object-src 'none'; base-uri 'none'"
     }
   },
   "bundle": {
@@ -37,7 +37,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IGF1dG9tYXRpYyB1cGRhdGVyCg==",
+      "pubkey": "",
       "endpoints": ["https://github.com/sadid56/HyperDisk/releases/latest/download/latest.json"]
     }
   }

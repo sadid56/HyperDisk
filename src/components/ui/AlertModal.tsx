@@ -21,19 +21,19 @@ export interface AlertModalProps {
 
 const variantStyles: Record<AlertModalVariant, { iconBg: string; confirmVariant: "danger" | "primary" }> = {
   danger: {
-    iconBg: "bg-rose-500/15 border-rose-500/30 text-rose-500",
+    iconBg: "bg-danger/15 border-danger/30 text-danger",
     confirmVariant: "danger",
   },
   warning: {
-    iconBg: "bg-amber-500/15 border-amber-500/30 text-amber-400",
+    iconBg: "bg-warning/15 border-warning/30 text-warning",
     confirmVariant: "primary",
   },
   info: {
-    iconBg: "bg-accent-purple/15 border-accent-purple/30 text-accent-purple",
+    iconBg: "bg-accent-soft border-accent/30 text-accent",
     confirmVariant: "primary",
   },
   success: {
-    iconBg: "bg-emerald-500/15 border-emerald-500/30 text-emerald-400",
+    iconBg: "bg-success/15 border-success/30 text-success",
     confirmVariant: "primary",
   },
 };
@@ -64,16 +64,16 @@ export const AlertModal: React.FC<AlertModalProps> = React.memo(
           <div className='flex items-center gap-3'>
             {icon && <div className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${style.iconBg}`}>{icon}</div>}
             <div className='min-w-0 flex-1'>
-              <h2 className='text-base font-bold text-slate-100'>{title}</h2>
+              <h2 className='text-base font-bold text-text-primary'>{title}</h2>
               {subtitle && (
-                <p className='text-xs text-slate-400 font-mono mt-0.5 truncate max-w-70' title={subtitle}>
+                <p className='text-xs text-text-secondary font-mono mt-0.5 truncate max-w-70' title={subtitle}>
                   {subtitle}
                 </p>
               )}
             </div>
           </div>
 
-          {message && <div className='text-xs text-slate-300 leading-relaxed'>{message}</div>}
+          {message && <div className='text-xs text-text-secondary leading-relaxed'>{message}</div>}
 
           {children}
 

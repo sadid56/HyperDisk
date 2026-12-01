@@ -37,14 +37,14 @@ const getToastClassName = (type: ToastType): string => {
 
   switch (type) {
     case 'success':
-      return `${baseClasses} bg-gradient-to-r from-emerald-50 to-green-50 dark:from-emerald-950/90 dark:to-green-950/90 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-100 [&_.toast-progress]:bg-emerald-500`;
+      return `${baseClasses} bg-linear-to-r from-emerald-50 to-green-50 dark:from-emerald-950/90 dark:to-green-950/90 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-100 [&_.toast-progress]:bg-emerald-500`;
     case 'error':
-      return `${baseClasses} bg-gradient-to-r from-red-50 to-rose-50 dark:from-red-950/90 dark:to-rose-950/90 border-red-200 dark:border-red-800 text-red-900 dark:text-red-100 [&_.toast-progress]:bg-red-500`;
+      return `${baseClasses} bg-linear-to-r from-red-50 to-rose-50 dark:from-red-950/90 dark:to-rose-950/90 border-red-200 dark:border-red-800 text-red-900 dark:text-red-100 [&_.toast-progress]:bg-red-500`;
     case 'warning':
-      return `${baseClasses} bg-gradient-to-r from-amber-50 to-yellow-50 dark:from-amber-950/90 dark:to-yellow-950/90 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-100 [&_.toast-progress]:bg-amber-500`;
+      return `${baseClasses} bg-linear-to-r from-amber-50 to-yellow-50 dark:from-amber-950/90 dark:to-yellow-950/90 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-100 [&_.toast-progress]:bg-amber-500`;
     case 'info':
     default:
-      return `${baseClasses} bg-gradient-to-r from-blue-50 to-cyan-50 dark:from-blue-950/90 dark:to-cyan-950/90 border-blue-200 dark:border-blue-800 text-blue-900 dark:text-blue-100 [&_.toast-progress]:bg-blue-500`;
+      return `${baseClasses} bg-linear-to-r from-blue-50 to-cyan-50 dark:from-blue-950/90 dark:to-cyan-950/90 border-blue-200 dark:border-blue-800 text-blue-900 dark:text-blue-100 [&_.toast-progress]:bg-blue-500`;
   }
 };
 
@@ -64,12 +64,12 @@ export const ToastProvider = () => {
             cancelButton: 'px-3 py-1.5 rounded-lg font-medium text-sm bg-black/10 hover:bg-black/20 transition-colors',
             closeButton: 'bg-white/20 hover:bg-white/30 border-0 rounded-lg transition-colors',
             success:
-              'bg-gradient-to-r from-emerald-50 to-green-50 dark:from-emerald-950/90 dark:to-green-950/90 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-100 [&_.toast-progress]:bg-emerald-500',
+              'bg-linear-to-r from-emerald-50 to-green-50 dark:from-emerald-950/90 dark:to-green-950/90 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-100 [&_.toast-progress]:bg-emerald-500',
             error:
-              'bg-gradient-to-r from-red-50 to-rose-50 dark:from-red-950/90 dark:to-rose-950/90 border-red-200 dark:border-red-800 text-red-900 dark:text-red-100 [&_.toast-progress]:bg-red-500',
+              'bg-linear-to-r from-red-50 to-rose-50 dark:from-red-950/90 dark:to-rose-950/90 border-red-200 dark:border-red-800 text-red-900 dark:text-red-100 [&_.toast-progress]:bg-red-500',
             warning:
-              'bg-gradient-to-r from-amber-50 to-yellow-50 dark:from-amber-950/90 dark:to-yellow-950/90 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-100 [&_.toast-progress]:bg-amber-500',
-            info: 'bg-gradient-to-r from-blue-50 to-cyan-50 dark:from-blue-950/90 dark:to-cyan-950/90 border-blue-200 dark:border-blue-800 text-blue-900 dark:text-blue-100 [&_.toast-progress]:bg-blue-500',
+              'bg-linear-to-r from-amber-50 to-yellow-50 dark:from-amber-950/90 dark:to-yellow-950/90 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-100 [&_.toast-progress]:bg-amber-500',
+            info: 'bg-linear-to-r from-blue-50 to-cyan-50 dark:from-blue-950/90 dark:to-cyan-950/90 border-blue-200 dark:border-blue-800 text-blue-900 dark:text-blue-100 [&_.toast-progress]:bg-blue-500',
           },
         }}
       />

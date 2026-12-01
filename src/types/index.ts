@@ -17,6 +17,7 @@ export interface Slice {
   endAngle: number;
   innerRadius: number;
   outerRadius: number;
+  color?: string;
 }
 
 export interface DiskSpaceInfo {
@@ -25,6 +26,7 @@ export interface DiskSpaceInfo {
 }
 
 export interface SystemDrive {
+  is_system: boolean;
   name: string;
   mount_point: string;
   total_space: number;
@@ -68,6 +70,7 @@ export interface ScanCompletePayload {
   scanId: string;
   count: number;
   totalNodes: number;
+  skipped: number;
 }
 
 export interface ScanErrorPayload {
@@ -94,6 +97,13 @@ export interface CleanupSuggestion {
   title: string;
   desc: string;
   size: number;
+  safety?: "safe" | "review";
+}
+
+export interface CleanupResult {
+  deletedCount: number;
+  skippedCount: number;
+  freedBytes: number;
 }
 
 export interface DuplicateGroup {
@@ -102,4 +112,40 @@ export interface DuplicateGroup {
   count: number;
   total_waste: number;
   paths: string[];
+}
+
+export interface AppLeftover {
+  path: string;
+  kind: string;
+  size: number;
+}
+
+export interface InstalledApp {
+  name: string;
+  path: string;
+  bundleId: string;
+  appSize: number;
+  leftovers: AppLeftover[];
+  leftoverSize: number;
+  isOrphan: boolean;
+  canUninstall: boolean;
+  isSystemApp: boolean;
+  safety: "safe" | "caution" | "risk";
+  safetyReason: string;
+}
+
+export interface RemoveSafetyReport {
+  blocked: boolean;
+  blockReasons: string[];
+  warnings: string[];
+  runningProcesses: string[];
+}
+
+export interface DevBloatItem {
+  name: string;
+  projectName: string;
+  path: string;
+  kind: string;
+  size: number;
+  daysOld: number;
 }

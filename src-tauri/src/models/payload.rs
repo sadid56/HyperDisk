@@ -27,6 +27,7 @@ pub struct ScanCompletePayload {
     pub scan_id: String,
     pub count: usize,
     pub total_nodes: usize,
+    pub skipped: usize,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]

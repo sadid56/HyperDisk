@@ -1,14 +1,16 @@
 use crate::models::{
-    DirectoryEntry, DiskSpaceInfo, SystemDrive, UserFolder, LargeFile, CleanupSuggestion, DuplicateGroup
+    CleanupResult, CleanupSuggestion, DevBloatItem, DirectoryEntry, DiskSpaceInfo, DuplicateGroup,
+    InstalledApp, LargeFile, RemoveSafetyReport, SystemDrive, UserFolder,
 };
 use crate::services::{
-    get_disk_space, get_system_drives, get_user_folders, list_directory_entries,
-    get_large_files, get_cleanup_suggestions, get_duplicate_files, perform_system_cleanup,
-    get_cleanup_details, search_system_directory, get_system_root_folders,
+    get_app_remove_safety, get_cleanup_details, get_cleanup_suggestions, get_disk_space,
+    get_duplicate_files_in, get_installed_apps, get_large_files_in, get_system_drives,
+    get_user_folders, list_directory_entries, perform_system_cleanup, scan_dev_bloat,
+    search_system_directory,
 };
 
 #[tauri::command]
-pub async fn execute_system_cleanup(app: tauri::AppHandle, id: String) -> Result<(), String> {
+pub async fn execute_system_cleanup(app: tauri::AppHandle, id: String) -> Result<CleanupResult, String> {
     tokio::task::spawn_blocking(move || {
         perform_system_cleanup(&app, id)
     })
@@ -17,13 +19,17 @@ pub async fn execute_system_cleanup(app: tauri::AppHandle, id: String) -> Result
 }
 
 #[tauri::command]
-pub fn fetch_cleanup_details(app: tauri::AppHandle, id: String) -> Vec<DirectoryEntry> {
-    get_cleanup_details(&app, &id)
+pub async fn fetch_cleanup_details(app: tauri::AppHandle, id: String) -> Result<Vec<DirectoryEntry>, String> {
+    tokio::task::spawn_blocking(move || get_cleanup_details(&app, &id))
+        .await
+        .map_err(|e| format!("Tokio task join error: {}", e))
 }
 
 #[tauri::command]
-pub fn search_system(app: tauri::AppHandle, query: String) -> Vec<DirectoryEntry> {
-    search_system_directory(&app, &query)
+pub async fn search_system(app: tauri::AppHandle, query: String) -> Result<Vec<DirectoryEntry>, String> {
+    tokio::task::spawn_blocking(move || search_system_directory(&app, &query))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -46,15 +52,6 @@ pub async fn fetch_user_folders(app: tauri::AppHandle) -> Result<Vec<UserFolder>
 }
 
 #[tauri::command]
-pub async fn fetch_system_root_folders() -> Result<Vec<UserFolder>, String> {
-    tokio::task::spawn_blocking(move || {
-        get_system_root_folders()
-    })
-    .await
-    .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
 pub async fn fetch_folder_size(path: String) -> Result<u64, String> {
     if crate::platform::should_skip_size_check(&path) {
         return Ok(0);
@@ -68,9 +65,13 @@ pub async fn fetch_folder_size(path: String) -> Result<u64, String> {
 }
 
 #[tauri::command]
-pub async fn fetch_large_files(app: tauri::AppHandle) -> Result<Vec<LargeFile>, String> {
+pub async fn fetch_large_files(
+    app: tauri::AppHandle,
+    target_path: Option<String>,
+    min_size_bytes: Option<u64>,
+) -> Result<Vec<LargeFile>, String> {
     tokio::task::spawn_blocking(move || {
-        get_large_files(&app)
+        get_large_files_in(&app, target_path.as_deref(), min_size_bytes)
     })
     .await
     .map_err(|e| e.to_string())
@@ -86,12 +87,40 @@ pub async fn fetch_cleanup_suggestions(app: tauri::AppHandle) -> Result<Vec<Clea
 }
 
 #[tauri::command]
-pub async fn fetch_duplicate_files(app: tauri::AppHandle) -> Result<Vec<DuplicateGroup>, String> {
+pub async fn fetch_duplicate_files(
+    app: tauri::AppHandle,
+    target_path: Option<String>,
+) -> Result<Vec<DuplicateGroup>, String> {
     tokio::task::spawn_blocking(move || {
-        get_duplicate_files(&app)
+        get_duplicate_files_in(&app, target_path.as_deref())
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn fetch_installed_apps(app: tauri::AppHandle) -> Result<Vec<InstalledApp>, String> {
+    tokio::task::spawn_blocking(move || get_installed_apps(&app))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn fetch_dev_bloat(target_path: Option<String>) -> Result<Vec<DevBloatItem>, String> {
+    tokio::task::spawn_blocking(move || scan_dev_bloat(target_path.as_deref()))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn check_app_remove_safety(
+    paths: Vec<String>,
+    app_name: String,
+    bundle_id: String,
+) -> Result<RemoveSafetyReport, String> {
+    tokio::task::spawn_blocking(move || get_app_remove_safety(paths, app_name, bundle_id))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

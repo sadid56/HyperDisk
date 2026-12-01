@@ -100,19 +100,99 @@ export function getFileCategory(name: string, isDirectory?: boolean): FileCatego
   }
 }
 
-export function getNodeColor(name: string, depth: number): string {
+const SUNBURST_SPECTRUM_HUES = [198, 154, 34, 336, 264, 14, 174, 222, 84, 294, 46, 352];
+
+function hashString(str: string): number {
   let hash = 0;
-  for (let i = 0; i < name.length; i++) {
-    hash = (hash << 5) - hash + name.charCodeAt(i);
+  for (let i = 0; i < str.length; i++) {
+    hash = (hash << 5) - hash + str.charCodeAt(i);
     hash |= 0;
   }
+  return Math.abs(hash);
+}
 
-  const hues = [265, 200, 310, 230, 280, 180, 330];
-  const baseHue = hues[Math.abs(hash) % hues.length];
-  const hueOffset = (Math.abs(hash >> 3) % 20) - 10;
-  const hue = (baseHue + hueOffset + 360) % 360;
+function getSemanticFileHue(name: string): number | null {
+  const bucket = getStorageBucket(name, false);
+  switch (bucket) {
+    case "apps":
+      return 222;
+    case "docs":
+      return 154;
+    case "media": {
+      const { label } = getFileCategory(name, false);
+      if (label === "Video") return 268;
+      if (label === "Audio") return 174;
+      return 334;
+    }
+    case "dev":
+      return 198;
+    default: {
+      const { label } = getFileCategory(name, false);
+      if (label === "Archive") return 14;
+      return null;
+    }
+  }
+}
 
-  const saturation = Math.max(75 - depth * 6, 45);
-  const lightness = Math.max(55 - depth * 7, 35);
-  return `hsl(${hue}, ${saturation}%, ${lightness}%)`;
+export function getNodeHueAndColor(
+  name: string,
+  depth: number,
+  isDirectory = true,
+  siblingIndex?: number,
+  parentHue?: number,
+): { hue: number; color: string } {
+  const hash = hashString(name);
+
+  let hue: number;
+  if (depth > 0 && parentHue !== undefined) {
+    const step = siblingIndex !== undefined ? ((siblingIndex % 6) - 2.5) * 8 : ((hash % 18) - 9);
+    hue = (parentHue + step + 360) % 360;
+  } else if (!isDirectory) {
+    const semantic = getSemanticFileHue(name);
+    const baseHue = semantic ?? SUNBURST_SPECTRUM_HUES[hash % SUNBURST_SPECTRUM_HUES.length];
+    const jitter = ((hash >> 3) % 14) - 7;
+    hue = (baseHue + jitter + 360) % 360;
+  } else {
+    const paletteIdx =
+      siblingIndex !== undefined ? siblingIndex % SUNBURST_SPECTRUM_HUES.length : hash % SUNBURST_SPECTRUM_HUES.length;
+    const baseHue = SUNBURST_SPECTRUM_HUES[paletteIdx];
+    const jitter = siblingIndex !== undefined ? ((hash % 9) - 4) : ((hash >> 3) % 16) - 8;
+    hue = (baseHue + jitter + 360) % 360;
+  }
+
+  const saturation = Math.max(76 - depth * 6, 52);
+  const lightness = Math.min(54 + depth * 6, 66);
+  return {
+    hue,
+    color: `hsl(${Math.round(hue)}, ${saturation}%, ${lightness}%)`,
+  };
+}
+
+export function getNodeColor(name: string, depth: number): string {
+  return getNodeHueAndColor(name, depth).color;
+}
+
+export type StorageBucket = "apps" | "docs" | "media" | "dev" | "system";
+
+const APP_EXTS = new Set(["app", "exe", "dmg", "pkg", "msi", "deb", "rpm", "apk", "jar", "appimage"]);
+const EXTRA_DOC_EXTS = new Set(["xls", "ppt", "pptx", "epub", "pages", "key", "numbers", "odt", "ods", "odp"]);
+const EXTRA_MEDIA_EXTS = new Set(["heic", "tiff", "psd", "ai", "flv", "m4v", "3gp", "aac", "wma"]);
+const EXTRA_DEV_EXTS = new Set(["h", "hpp", "yaml", "yml", "toml", "swift", "kt", "php", "rb", "sql", "cs", "scala", "pl", "pm", "r", "dart"]);
+
+export function getStorageBucket(name: string, isDirectory?: boolean): StorageBucket {
+  if (isDirectory) return "system";
+  const ext = name.includes(".") ? name.split(".").pop()?.toLowerCase() ?? "" : "";
+  if (APP_EXTS.has(ext)) return "apps";
+
+  const { label } = getFileCategory(name, false);
+  if (label === "Image" || label === "Video" || label === "Audio" || EXTRA_MEDIA_EXTS.has(ext)) {
+    return "media";
+  }
+  if (label === "Document" || EXTRA_DOC_EXTS.has(ext)) {
+    return "docs";
+  }
+  if (label === "Code" || EXTRA_DEV_EXTS.has(ext)) {
+    return "dev";
+  }
+  return "system";
 }

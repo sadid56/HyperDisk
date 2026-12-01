@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-fn is_empty_vec<T>(v: &Vec<T>) -> bool {
+fn is_empty_vec<T>(v: &[T]) -> bool {
     v.is_empty()
 }
 

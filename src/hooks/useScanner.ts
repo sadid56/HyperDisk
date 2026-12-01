@@ -3,389 +3,383 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { showToast } from "../providers/ToastProvider";
-import { FileNode, ProgressPayload, ScanCompletePayload, ScanDeltaPayload, ScanErrorPayload } from "../types";
+import type { FileNode, ProgressPayload, ScanCompletePayload, ScanDeltaPayload, ScanErrorPayload } from "../types";
 import { getFullPath } from "../utils/pathUtils";
+
+const FLUSH_INTERVAL_MS = 100;
+const FOLDER_LOADING_DELAY_MS = 120;
+
+interface ScanStream {
+  deltas: ScanDeltaPayload[];
+  listeners: Array<() => void>;
+  flushTimer: number | null;
+  lastFlush: number;
+  launch: Promise<void> | null;
+}
+
+interface ScanTree {
+  id: string;
+  nodes: FileNode[];
+  removed: Set<number>;
+  loadedFolders: Set<number>;
+  folderTimers: Map<number, number | null>;
+  stream: ScanStream | null;
+}
+
+function closeStream(tree: ScanTree) {
+  const stream = tree.stream;
+  if (!stream) return;
+
+  tree.stream = null;
+  if (stream.flushTimer !== null) window.clearTimeout(stream.flushTimer);
+  stream.listeners.forEach((unlisten) => unlisten());
+}
+
+function cancelNativeScan(tree: ScanTree, stream: ScanStream) {
+  // Acknowledgement means Rust has registered this scan's cancellation flag.
+  if (stream.launch) {
+    void stream.launch
+      .then(() => invoke("cancel_active_scan", { scanId: tree.id }))
+      .catch(() => {});
+  }
+}
+
+function isRemoved(tree: ScanTree, id: number) {
+  for (let node = tree.nodes[id]; node; node = tree.nodes[node.parentId ?? -1]) {
+    if (tree.removed.has(node.id)) return true;
+  }
+  return false;
+}
+
+function snapshotTree(tree: ScanTree): FileNode[] {
+  const snapshot = tree.nodes.slice();
+  if (tree.removed.size === 0) return snapshot;
+
+  const sizeDeductions = new Map<number, number>();
+  for (const id of tree.removed) {
+    const node = tree.nodes[id];
+    const parentId = node.parentId;
+    // An already removed ancestor accounts for this entire subtree.
+    if (parentId != null && isRemoved(tree, parentId)) continue;
+
+    if (parentId != null) {
+      const parent = snapshot[parentId];
+      snapshot[parentId] = { ...parent, childIds: parent.childIds.filter((childId) => childId !== id) };
+    }
+    for (let ancestor = tree.nodes[parentId ?? -1]; ancestor; ancestor = tree.nodes[ancestor.parentId ?? -1]) {
+      sizeDeductions.set(ancestor.id, (sizeDeductions.get(ancestor.id) ?? 0) + node.size);
+    }
+
+    const pending = [id];
+    while (pending.length > 0) {
+      const childId = pending.pop()!;
+      const child = snapshot[childId];
+      if (!child) continue;
+      delete snapshot[childId];
+      for (const descendantId of child.childIds) pending.push(descendantId);
+    }
+  }
+  for (const [id, size] of sizeDeductions) {
+    snapshot[id] = { ...snapshot[id], size: Math.max(0, snapshot[id].size - size) };
+  }
+  return snapshot;
+}
+
+function applyDeltas(tree: ScanTree, stream: ScanStream) {
+  const deltas = stream.deltas;
+  stream.deltas = [];
+  let changed = false;
+
+  for (const { added, updated } of deltas) {
+    for (const node of added) {
+      tree.nodes[node.id] = { ...node, parentId: node.parentId ?? null, childIds: node.childIds ?? [] };
+      changed = true;
+    }
+    for (const node of updated) {
+      const previous = tree.nodes[node.id];
+      const childIds = tree.loadedFolders.has(node.id)
+        ? previous.childIds
+        : node.childIds ?? previous?.childIds ?? [];
+      tree.nodes[node.id] = {
+        ...previous,
+        ...node,
+        parentId: node.parentId ?? previous?.parentId ?? null,
+        childIds,
+      };
+      changed = true;
+    }
+  }
+  return changed;
+}
 
 export function useScanner() {
   const [flatNodes, setFlatNodes] = useState<FileNode[]>([]);
   const [currentId, setCurrentId] = useState<number | null>(null);
   const [breadcrumbIds, setBreadcrumbIds] = useState<number[]>([]);
-  const [isScanning, setIsScanning] = useState<boolean>(false);
-  const [scanCount, setScanCount] = useState<number>(0);
-  const [scanStatusPath, setScanStatusPath] = useState<string>("");
-  const [hoveredNode, setHoveredNode] = useState<FileNode | null>(null);
-  const [selectedNode, setSelectedNode] = useState<FileNode | null>(null);
-  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [isScanning, setIsScanning] = useState(false);
+  const [loadingFolders, setLoadingFolders] = useState<number[]>([]);
+  const [scanCount, setScanCount] = useState(0);
+  const [scanStatusPath, setScanStatusPath] = useState("");
+  const [hoveredId, setHoveredId] = useState<number | null>(null);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
 
-  const activeScanIdRef = useRef<string | null>(null);
-  const scanCountRef = useRef<number>(0);
-  const deltaQueueRef = useRef<ScanDeltaPayload[]>([]);
-  const flushRafRef = useRef<number | null>(null);
-  const listenerCleanupRef = useRef<Array<() => void>>([]);
-  const rootInitializedRef = useRef<boolean>(false);
-  // Buffer for accumulating scan data — only flushed to state on scan-complete
-  const bufferedNodesRef = useRef<FileNode[]>([]);
+  const treeRef = useRef<ScanTree | null>(null);
+  const pendingLaunchRef = useRef<Promise<void> | null>(null);
 
-  const cleanupScanStream = useCallback(() => {
-    if (flushRafRef.current !== null) {
-      cancelAnimationFrame(flushRafRef.current);
-      flushRafRef.current = null;
-    }
+  const setHoveredNode = useCallback((node: FileNode | null) => setHoveredId(node?.id ?? null), []);
+  const setSelectedNode = useCallback((node: FileNode | null) => setSelectedId(node?.id ?? null), []);
 
-    deltaQueueRef.current = [];
-    scanCountRef.current = 0;
-    rootInitializedRef.current = false;
-    bufferedNodesRef.current = [];
+  const flushDeltas = useCallback((tree: ScanTree, stream: ScanStream) => {
+    const hadRoot = Boolean(tree.nodes[0]);
+    if (!applyDeltas(tree, stream)) return;
 
-    const listeners = listenerCleanupRef.current;
-    listenerCleanupRef.current = [];
-
-    for (const unlisten of listeners) {
-      try {
-        unlisten();
-      } catch {
-        // silent cleanup
-      }
+    setFlatNodes(snapshotTree(tree));
+    if (!hadRoot && tree.nodes[0]) {
+      setCurrentId(0);
+      setBreadcrumbIds([0]);
+      setSelectedId(0);
     }
   }, []);
 
-  // Flush queued deltas into the BUFFER ref (not React state) — zero re-renders during scan
-  const flushQueuedDeltas = useCallback(() => {
-    flushRafRef.current = null;
+  const finishStream = useCallback((tree: ScanTree, stream: ScanStream) => {
+    flushDeltas(tree, stream);
+    closeStream(tree);
+    setIsScanning(false);
+  }, [flushDeltas]);
 
-    const deltas = deltaQueueRef.current.splice(0);
-    if (deltas.length === 0) return;
+  const discardTree = useCallback(() => {
+    const tree = treeRef.current;
+    treeRef.current = null;
+    if (!tree) return;
 
-    let addedCount = 0;
-    for (const delta of deltas) {
-      addedCount += delta.added.length;
+    if (tree.stream) {
+      cancelNativeScan(tree, tree.stream);
+      closeStream(tree);
     }
-
-    scanCountRef.current += addedCount;
-
-    const nextNodes = bufferedNodesRef.current;
-
-    for (const delta of deltas) {
-      for (const node of delta.added) {
-        nextNodes[node.id] = node;
-      }
-
-      for (const node of delta.updated) {
-        if (nextNodes[node.id]) {
-          nextNodes[node.id] = {
-            ...nextNodes[node.id],
-            ...node,
-          };
-        } else {
-          nextNodes[node.id] = node;
-        }
-      }
+    for (const timer of tree.folderTimers.values()) {
+      if (timer !== null) window.clearTimeout(timer);
     }
   }, []);
 
-  const scheduleFlush = useCallback(() => {
-    if (flushRafRef.current !== null) return;
+  const resetView = useCallback(() => {
+    setFlatNodes([]);
+    setCurrentId(null);
+    setBreadcrumbIds([]);
+    setHoveredId(null);
+    setSelectedId(null);
+    setScanCount(0);
+    setLoadingFolders([]);
+  }, []);
 
-    flushRafRef.current = requestAnimationFrame(() => {
-      flushQueuedDeltas();
-    });
-  }, [flushQueuedDeltas]);
+  const startScan = useCallback(async (targetPath: string) => {
+    discardTree();
+    resetView();
 
-  const startScan = useCallback(
-    async (targetPath: string) => {
-      if (activeScanIdRef.current) {
-        return;
-      }
+    const stream: ScanStream = { deltas: [], listeners: [], flushTimer: null, lastFlush: -Infinity, launch: null };
+    const tree: ScanTree = {
+      id: crypto.randomUUID(),
+      nodes: [],
+      removed: new Set(),
+      loadedFolders: new Set(),
+      folderTimers: new Map(),
+      stream,
+    };
+    treeRef.current = tree;
+    setIsScanning(true);
+    setScanStatusPath("Initializing scan...");
 
-      cleanupScanStream();
+    const isCurrent = () => treeRef.current === tree && tree.stream === stream;
+    const accepts = (scanId?: string) => scanId === tree.id && isCurrent();
+    const keepListener = (unlisten: () => void) => {
+      if (isCurrent()) stream.listeners.push(unlisten);
+      else unlisten();
+    };
 
-      const scanId = crypto.randomUUID();
-      activeScanIdRef.current = scanId;
-      rootInitializedRef.current = false;
+    try {
+      await Promise.all([
+        listen<ProgressPayload>("scan-progress", ({ payload }) => {
+          if (!accepts(payload.scanId)) return;
+          setScanStatusPath(payload.path);
+          setScanCount(payload.count);
+        }).then(keepListener),
+        listen<ScanDeltaPayload>("scan-delta", ({ payload }) => {
+          if (!accepts(payload.scanId)) return;
+          stream.deltas.push(payload);
+          if (stream.flushTimer !== null) return;
 
-      setIsScanning(true);
-      scanCountRef.current = 0;
-      setScanCount(0);
-      setScanStatusPath("Initializing scan...");
-      setFlatNodes([]);
-      setCurrentId(null);
-      setBreadcrumbIds([]);
-      setHoveredNode(null);
-      setSelectedNode(null);
-      bufferedNodesRef.current = [];
+          const wait = Math.max(0, FLUSH_INTERVAL_MS - (performance.now() - stream.lastFlush));
+          stream.flushTimer = window.setTimeout(() => {
+            stream.flushTimer = null;
+            stream.lastFlush = performance.now();
+            flushDeltas(tree, stream);
+          }, wait);
+        }).then(keepListener),
+        listen<ScanCompletePayload>("scan-complete", ({ payload }) => {
+          if (!accepts(payload.scanId)) return;
+          finishStream(tree, stream);
+          setScanCount(payload.count);
+          setScanStatusPath(payload.skipped ? `${payload.skipped} protected entries skipped` : "Scan complete");
+        }).then(keepListener),
+        listen<ScanErrorPayload>("scan-error", ({ payload }) => {
+          if (!accepts(payload.scanId)) return;
+          finishStream(tree, stream);
+          showToast({ message: "Scan Error", description: payload.message, type: "error" });
+        }).then(keepListener),
+      ]);
+      if (!isCurrent()) return;
 
+      // Preserve start order until Rust has registered the previously requested scan.
+      if (pendingLaunchRef.current) await pendingLaunchRef.current.catch(() => {});
+      if (!isCurrent()) return;
+
+      const launch = invoke<void>("scan_folder_live", { targetPath, scanId: tree.id });
+      stream.launch = launch;
+      pendingLaunchRef.current = launch;
       try {
-        const unlistenProgress = await listen<ProgressPayload>("scan-progress", (event) => {
-          if (event.payload.scanId !== activeScanIdRef.current) return;
-          setScanStatusPath(event.payload.path);
-          setScanCount(event.payload.count);
-        });
-
-        const unlistenDelta = await listen<ScanDeltaPayload>("scan-delta", (event) => {
-          if (event.payload.scanId !== activeScanIdRef.current) return;
-          deltaQueueRef.current.push(event.payload);
-          scheduleFlush();
-        });
-
-        const unlistenComplete = await listen<ScanCompletePayload>("scan-complete", (event) => {
-          if (event.payload.scanId !== activeScanIdRef.current) return;
-
-          // Cancel any pending RAF flush and drain the remaining queue into the buffer
-          if (flushRafRef.current !== null) {
-            cancelAnimationFrame(flushRafRef.current);
-            flushRafRef.current = null;
-          }
-          flushQueuedDeltas();
-
-          // Flush the entire buffer into React state at once — single render with all data
-          const finalNodes = bufferedNodesRef.current;
-          setFlatNodes(finalNodes);
-          if (finalNodes.length > 0 && finalNodes[0]) {
-            setCurrentId(0);
-            setBreadcrumbIds([0]);
-            setSelectedNode(finalNodes[0]);
-          }
-          setScanCount(event.payload.count);
-          setIsScanning(false);
-          activeScanIdRef.current = null;
-          cleanupScanStream();
-        });
-
-        const unlistenError = await listen<ScanErrorPayload>("scan-error", (event) => {
-          if (event.payload.scanId !== activeScanIdRef.current) return;
-
-          showToast({ message: "Scan Error", description: event.payload.message, type: "error" });
-          setIsScanning(false);
-          activeScanIdRef.current = null;
-          cleanupScanStream();
-        });
-
-        listenerCleanupRef.current = [unlistenProgress, unlistenDelta, unlistenComplete, unlistenError];
-
-        // Let React paint the skeleton state before the native scan begins.
-        await new Promise<void>((resolve) => {
-          requestAnimationFrame(() => resolve());
-        });
-
-        await invoke("scan_folder_live", { targetPath, scanId });
-      } catch (err: any) {
-        setIsScanning(false);
-        activeScanIdRef.current = null;
-        cleanupScanStream();
-        throw err;
+        await launch;
+      } finally {
+        if (pendingLaunchRef.current === launch) pendingLaunchRef.current = null;
       }
-    },
-    [cleanupScanStream, flushQueuedDeltas, scheduleFlush],
-  );
+    } catch (error) {
+      if (!isCurrent()) return;
+      finishStream(tree, stream);
+      throw error;
+    }
+  }, [discardTree, finishStream, flushDeltas, resetView]);
 
   const selectFolderDialog = useCallback(async () => {
-    const selected = await open({
-      directory: true,
-      multiple: false,
-    });
-    if (selected && typeof selected === "string") {
-      await startScan(selected);
-    }
+    const selected = await open({ directory: true, multiple: false });
+    if (typeof selected === "string" && selected) await startScan(selected);
   }, [startScan]);
 
   const scanHomeFolder = useCallback(async () => {
     try {
       const home = await invoke<string>("get_home_folder");
-      if (home) {
-        await startScan(home);
-      }
-    } catch (err) {
-      console.error("Failed to get home folder:", err);
+      if (home) await startScan(home);
+    } catch (error) {
+      console.error("Failed to scan home folder:", error);
     }
   }, [startScan]);
 
-  const navigateTo = useCallback(
-    async (nodeId: number) => {
-      const targetNode = flatNodes[nodeId];
+  const navigateTo = useCallback(async (nodeId: number) => {
+    const tree = treeRef.current;
+    const target = tree?.nodes[nodeId];
+    if (!tree || !target || isRemoved(tree, nodeId)) return;
 
-      setCurrentId(nodeId);
-      setBreadcrumbIds(() => {
-        // Build path hierarchy from target node up to root
-        const trail: number[] = [];
-        let curr: number | null = nodeId;
-        while (curr !== null && flatNodes[curr]) {
-          trail.unshift(curr);
-          curr = flatNodes[curr].parentId;
-        }
+    const trail: number[] = [];
+    for (let node: FileNode | undefined = target; node; node = tree.nodes[node.parentId ?? -1]) {
+      trail.push(node.id);
+    }
+    setCurrentId(nodeId);
+    setBreadcrumbIds(trail.reverse());
+    setHoveredId(null);
+    setSelectedId(nodeId);
 
-        // If trail is valid, use it; otherwise fallback to prev path
-        return trail.length > 0 ? trail : [nodeId];
+    // The live stream already supplies the root's children, including an empty root.
+    if (nodeId === 0 || !target.isDirectory || target.isSymlink || target.childIds.length > 0
+      || tree.loadedFolders.has(nodeId) || tree.folderTimers.has(nodeId)) return;
+
+    const timer = window.setTimeout(() => {
+      tree.folderTimers.set(nodeId, null);
+      setLoadingFolders((ids) => [...ids, nodeId]);
+    }, FOLDER_LOADING_DELAY_MS);
+    tree.folderTimers.set(nodeId, timer);
+
+    try {
+      const children = await invoke<FileNode[]>("scan_directory_shallow", {
+        scanId: tree.id,
+        targetPath: getFullPath(nodeId, tree.nodes),
+        parentId: nodeId,
       });
-      setHoveredNode(null);
-      if (flatNodes[nodeId]) {
-        setSelectedNode(flatNodes[nodeId]);
+      if (treeRef.current !== tree || isRemoved(tree, nodeId)) return;
+
+      const parent = tree.nodes[nodeId];
+      tree.loadedFolders.add(nodeId);
+      if (children.length === 0) return;
+
+      tree.nodes[nodeId] = { ...parent, childIds: children.map((child) => child.id) };
+      for (const child of children) {
+        tree.nodes[child.id] = { ...child, childIds: child.childIds ?? [] };
       }
-
-      if (
-        targetNode &&
-        targetNode.isDirectory &&
-        (!targetNode.childIds || targetNode.childIds.length === 0)
-      ) {
-        setIsScanning(true);
-        setScanStatusPath("Analyzing folder...");
-        try {
-          const fullPath = getFullPath(nodeId, flatNodes);
-          const newChildren = await invoke<FileNode[]>("scan_directory_shallow", {
-            targetPath: fullPath,
-            parentId: nodeId,
-            startId: flatNodes.length,
-          });
-
-          setFlatNodes((prevNodes) => {
-            const nextNodes = [...prevNodes];
-            const childIds = newChildren.map((n) => n.id);
-            nextNodes[nodeId] = {
-              ...nextNodes[nodeId],
-              childIds,
-            };
-            // Append new children
-            for (const child of newChildren) {
-              nextNodes[child.id] = child;
-            }
-            return nextNodes;
-          });
-        } catch (err) {
-          console.error("Failed to lazy load directory:", err);
-          showToast({
-            message: "Scan Error",
-            description: String(err),
-            type: "error",
-          });
-        } finally {
-          setIsScanning(false);
-        }
-      }
-    },
-    [flatNodes],
-  );
-
-  const removeNode = useCallback((nodeId: number) => {
-    setFlatNodes((prevNodes) => {
-      const newNodes = [...prevNodes];
-      const target = newNodes[nodeId];
-      if (!target) return prevNodes;
-
-      let pid = target.parentId;
-      while (pid !== null && newNodes[pid]) {
-        newNodes[pid] = {
-          ...newNodes[pid],
-          size: Math.max(0, newNodes[pid].size - target.size),
-        };
-        pid = newNodes[pid].parentId;
-      }
-
-      if (target.parentId !== null && newNodes[target.parentId]) {
-        const parent = newNodes[target.parentId];
-        newNodes[target.parentId] = {
-          ...parent,
-          childIds: parent.childIds.filter((id) => id !== nodeId),
-        };
-      }
-
-      return newNodes;
-    });
-  }, []);
-
-  const addFolderNode = useCallback((parentId: number, _newPath: string, folderName: string): number => {
-    let newNodeId = 0;
-    setFlatNodes((prevNodes) => {
-      newNodeId = prevNodes.length;
-      const newNode: FileNode = {
-        id: newNodeId,
-        name: folderName,
-        path: "",
-        isDirectory: true,
-        size: 0,
-        childIds: [],
-        parentId,
-      };
-
-      const newNodes = [...prevNodes, newNode];
-
-      if (newNodes[parentId]) {
-        const parent = newNodes[parentId];
-        newNodes[parentId] = {
-          ...parent,
-          childIds: [...parent.childIds, newNodeId],
-        };
-      }
-
-      return newNodes;
-    });
-
-    return newNodeId;
-  }, []);
-
-  const resetToDashboard = useCallback(() => {
-    cleanupScanStream();
-    activeScanIdRef.current = null;
-    setFlatNodes([]);
-    setCurrentId(null);
-    setBreadcrumbIds([]);
-    setHoveredNode(null);
-    setSelectedNode(null);
-    setScanCount(0);
-    setScanStatusPath("");
-    setIsScanning(false);
-  }, [cleanupScanStream]);
-
-  const navigateParent = useCallback(() => {
-    if (currentId !== null && flatNodes[currentId]) {
-      const parentId = flatNodes[currentId].parentId;
-      if (parentId !== null) {
-        navigateTo(parentId);
+      setFlatNodes(snapshotTree(tree));
+    } catch (error) {
+      if (treeRef.current !== tree || isRemoved(tree, nodeId)) return;
+      showToast({ message: "Scan Error", description: String(error), type: "error" });
+    } finally {
+      window.clearTimeout(timer);
+      tree.folderTimers.delete(nodeId);
+      if (treeRef.current === tree) {
+        setLoadingFolders((ids) => ids.filter((id) => id !== nodeId));
       }
     }
-  }, [currentId, flatNodes, navigateTo]);
+  }, []);
 
-  const activeNode =
-    currentId !== null ? flatNodes[currentId] : flatNodes[0] || null;
-
-  useEffect(() => {
-    if (rootInitializedRef.current) return;
-
-    const rootNode = flatNodes[0];
-    if (!rootNode) return;
-
-    rootInitializedRef.current = true;
-    setCurrentId(rootNode.id);
-    setBreadcrumbIds([rootNode.id]);
-    setSelectedNode(rootNode);
-  }, [flatNodes]);
-
-  useEffect(() => {
-    return () => {
-      cleanupScanStream();
+  const prepareRemoval = useCallback((nodeId: number) => {
+    const tree = treeRef.current;
+    const node = tree?.nodes[nodeId];
+    if (!tree || !node || nodeId === 0 || isRemoved(tree, nodeId)) return null;
+    const path = getFullPath(nodeId, tree.nodes);
+    return {
+      name: node.name,
+      path,
+      async moveToTrash() {
+        if (treeRef.current !== tree) throw new Error("The scan changed. Select the item again.");
+        await invoke("delete_target_item", { targetPath: path });
+        if (treeRef.current !== tree) return;
+        tree.removed.add(nodeId);
+        setFlatNodes(snapshotTree(tree));
+      },
     };
-  }, [cleanupScanStream]);
+  }, []);
+
+  const cancelScan = useCallback(() => {
+    const tree = treeRef.current;
+    const stream = tree?.stream;
+    if (!tree || !stream) return;
+
+    cancelNativeScan(tree, stream);
+    finishStream(tree, stream);
+    setScanStatusPath("Scan stopped");
+  }, [finishStream]);
+
+  const resetToDashboard = useCallback(() => {
+    discardTree();
+    resetView();
+    setIsScanning(false);
+    setScanStatusPath("");
+  }, [discardTree, resetView]);
+
+  const activeNode = flatNodes[currentId ?? 0] ?? null;
+  const parentId = activeNode?.parentId;
+  const navigateParent = useCallback(() => {
+    if (parentId != null) void navigateTo(parentId);
+  }, [parentId, navigateTo]);
+
+  useEffect(() => discardTree, [discardTree]);
 
   return {
     flatNodes,
     currentId,
     breadcrumbIds,
     isScanning,
+    isLoadingFolder: currentId !== null && loadingFolders.includes(currentId),
     scanCount,
     scanStatusPath,
-    hoveredNode,
+    hoveredNode: hoveredId === null ? null : flatNodes[hoveredId] ?? null,
     setHoveredNode,
-    selectedNode,
+    selectedNode: selectedId === null ? null : flatNodes[selectedId] ?? null,
     setSelectedNode,
     searchQuery,
     setSearchQuery,
     startScan,
+    cancelScan,
     selectFolderDialog,
     scanHomeFolder,
     navigateTo,
     navigateParent,
-    removeNode,
-    addFolderNode,
+    prepareRemoval,
     resetToDashboard,
     activeNode,
   };
 }
-

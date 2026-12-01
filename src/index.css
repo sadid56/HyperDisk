@@ -4,38 +4,58 @@
 
 :root {
   --font-custom: "Inter", system-ui, -apple-system, sans-serif;
-  --bg-color: #0b0914;
-  --surface-color: #110f1a;
-  --surface-hover-color: #181526;
-  --surface-border-color: #1f1b30;
-  --text-color: #cbd5e1;
+  --bg-color: #11131a;
+  --surface-color: #191c26;
+  --surface-subtle-color: #141720;
+  --surface-hover-color: #212533;
+  --surface-overlay-color: rgba(17, 19, 26, 0.92);
+  --surface-border-color: #2c3142;
+  --surface-border-strong-color: #3e455c;
+  --track-color: #252a3a;
+  --text-color: #e2e8f0;
   --text-primary: #f8fafc;
-  --text-secondary: #94a3b8;
-  --text-muted: #64748b;
+  --text-secondary: #b4c0d0;
+  --text-muted: #8492a6;
+  --accent-color: #38bdf8;
+  --accent-emphasis-color: #0ea5e9;
+  --accent-soft-color: rgba(56, 189, 248, 0.12);
   --accent-purple-color: #8b5cf6;
   --accent-blue-color: #3b82f6;
-  --btn-primary-bg: #1e1b26;
-  --btn-primary-hover: #2e2a3b;
+  --success-color: #10b981;
+  --warning-color: #f59e0b;
+  --danger-color: #f43f5e;
+  --btn-primary-bg: #252a3a;
+  --btn-primary-hover: #32384d;
   --btn-primary-text: #ffffff;
-  --btn-primary-border: #2e2a3b;
+  --btn-primary-border: #3a4158;
   --custom-shadow: none;
 }
 
 .dark {
-  --bg-color: #0b0914;
-  --surface-color: #110f1a;
-  --surface-hover-color: #181526;
-  --surface-border-color: #1f1b30;
-  --text-color: #cbd5e1;
+  --bg-color: #11131a;
+  --surface-color: #191c26;
+  --surface-subtle-color: #141720;
+  --surface-hover-color: #212533;
+  --surface-overlay-color: rgba(17, 19, 26, 0.92);
+  --surface-border-color: #2c3142;
+  --surface-border-strong-color: #3e455c;
+  --track-color: #252a3a;
+  --text-color: #e2e8f0;
   --text-primary: #f8fafc;
-  --text-secondary: #94a3b8;
-  --text-muted: #64748b;
+  --text-secondary: #b4c0d0;
+  --text-muted: #8492a6;
+  --accent-color: #38bdf8;
+  --accent-emphasis-color: #0ea5e9;
+  --accent-soft-color: rgba(56, 189, 248, 0.12);
   --accent-purple-color: #8b5cf6;
   --accent-blue-color: #3b82f6;
-  --btn-primary-bg: #1e1b26;
-  --btn-primary-hover: #2e2a3b;
+  --success-color: #10b981;
+  --warning-color: #f59e0b;
+  --danger-color: #f43f5e;
+  --btn-primary-bg: #252a3a;
+  --btn-primary-hover: #32384d;
   --btn-primary-text: #ffffff;
-  --btn-primary-border: #2e2a3b;
+  --btn-primary-border: #3a4158;
   --custom-shadow: none;
 }
 
@@ -43,13 +63,26 @@
   --font-sans: var(--font-custom);
   --color-background: var(--bg-color);
   --color-surface: var(--surface-color);
+  --color-surface-subtle: var(--surface-subtle-color);
   --color-surface-hover: var(--surface-hover-color);
+  --color-surface-overlay: var(--surface-overlay-color);
   --color-surface-border: var(--surface-border-color);
+  --color-border-strong: var(--surface-border-strong-color);
+  --color-track: var(--track-color);
+  --color-text-primary: var(--text-primary);
+  --color-text-secondary: var(--text-secondary);
+  --color-text-muted: var(--text-muted);
+  --color-accent: var(--accent-color);
+  --color-accent-emphasis: var(--accent-emphasis-color);
+  --color-accent-soft: var(--accent-soft-color);
   --color-accent-purple: var(--accent-purple-color);
   --color-accent-blue: var(--accent-blue-color);
   --color-accent-pink: #ec4899;
   --color-accent-teal: #14b8a6;
   --color-accent-amber: #f59e0b;
+  --color-success: var(--success-color);
+  --color-warning: var(--warning-color);
+  --color-danger: var(--danger-color);
 }
 
 @layer base {
@@ -101,7 +134,7 @@
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--accent-purple-color, #9188a7) !important;
+  background: var(--accent-color, #38bdf8) !important;
 }
 
 /* Ambient Glow Overlay */

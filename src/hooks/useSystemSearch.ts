@@ -1,41 +1,45 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { FileNode, DirectoryEntry } from "../types";
 
 export function useSystemSearch(query: string, isOpen: boolean, hasScanData: boolean) {
-  const [systemResults, setSystemResults] = useState<FileNode[]>([]);
-  const [searchingSystem, setSearchingSystem] = useState(false);
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const trimmed = query.trim();
+  const canSearch = !hasScanData && isOpen && trimmed.length > 0;
 
   useEffect(() => {
-    if (hasScanData || !query.trim() || !isOpen) {
-      setSystemResults([]);
-      setSearchingSystem(false);
+    if (!canSearch) {
+      setDebouncedQuery("");
       return;
     }
+    const timer = setTimeout(() => {
+      setDebouncedQuery(trimmed);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [trimmed, canSearch]);
 
-    setSearchingSystem(true);
-    const delayDebounce = setTimeout(async () => {
-      try {
-        const entries = await invoke<DirectoryEntry[]>("search_system", { query: query.trim() });
-        const fileNodes: FileNode[] = (entries || []).map((entry, idx) => ({
-          id: idx + 99000,
-          name: entry.name,
-          path: entry.path,
-          size: entry.size,
-          isDirectory: entry.isDirectory,
-          parentId: null,
-          childIds: [],
-        }));
-        setSystemResults(fileNodes);
-      } catch (err) {
-        console.error("System search error:", err);
-      } finally {
-        setSearchingSystem(false);
-      }
-    }, 350); // 350ms debounce
+  const searchQuery = useQuery({
+    queryKey: ["system-search", debouncedQuery],
+    queryFn: () => invoke<DirectoryEntry[]>("search_system", { query: debouncedQuery }),
+    enabled: canSearch && debouncedQuery.length > 0,
+    staleTime: 30_000,
+  });
 
-    return () => clearTimeout(delayDebounce);
-  }, [query, hasScanData, isOpen]);
+  const systemResults = useMemo<FileNode[]>(() => {
+    if (!canSearch || !searchQuery.data) return [];
+    return searchQuery.data.map((entry, idx) => ({
+      id: idx + 99000,
+      name: entry.name,
+      path: entry.path,
+      size: entry.size,
+      isDirectory: entry.isDirectory,
+      parentId: null,
+      childIds: [],
+    }));
+  }, [canSearch, searchQuery.data]);
 
-  return { systemResults, searchingSystem, setSystemResults };
+  const searchingSystem = canSearch && (debouncedQuery !== trimmed || searchQuery.isFetching);
+
+  return { systemResults, searchingSystem };
 }

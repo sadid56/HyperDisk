@@ -2,8 +2,6 @@ use crate::models::{
     DirectoryEntry, DiskSpaceInfo, SystemDrive, UserFolder
 };
 use rayon::prelude::*;
-#[cfg(target_os = "linux")]
-use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use sysinfo::Disks;
@@ -39,6 +37,7 @@ const SENSITIVE_MOUNT_PREFIXES: &[&str] = &[
     "/run",
     "/sbin",
     "/sys",
+    "/system",
     "/usr",
     "/var",
 ];
@@ -70,6 +69,30 @@ fn is_external_mount(path: &str) -> bool {
     normalized.starts_with("/media/")
         || normalized.starts_with("/run/media/")
         || normalized.starts_with("/mnt/")
+        || normalized.starts_with("/volumes/")
+}
+
+fn should_keep_mount(
+    mount_str: &str,
+    file_system: &str,
+    total_space: u64,
+    is_removable: bool,
+    os: &str,
+) -> bool {
+    if is_pseudo_filesystem(file_system) {
+        return false;
+    }
+
+    let external_like = is_removable || is_external_mount(mount_str);
+    if !external_like && is_sensitive_mount_point(mount_str) {
+        return false;
+    }
+
+    if os == "linux" {
+        return external_like || is_root_mount(mount_str) || total_space > 0;
+    }
+
+    external_like || is_root_mount(mount_str)
 }
 
 fn device_basename(device: &str) -> String {
@@ -107,130 +130,9 @@ fn sysfs_removable(device: &str) -> Option<bool> {
     None
 }
 
-#[cfg(target_os = "linux")]
-fn read_trimmed_file(path: &Path) -> Option<String> {
-    fs::read_to_string(path).ok().map(|value| value.trim().to_string())
-}
-
-#[cfg(target_os = "linux")]
-fn read_u64_file(path: &Path) -> Option<u64> {
-    read_trimmed_file(path)?.parse::<u64>().ok()
-}
-
-#[cfg(target_os = "linux")]
-fn linux_device_total_space(device: &str) -> Option<u64> {
-    let base = Path::new("/sys/class/block").join(device);
-    let sectors = read_u64_file(&base.join("size"))?;
-    let block_size = read_u64_file(&base.join("queue/logical_block_size")).unwrap_or(512);
-    Some(sectors.saturating_mul(block_size))
-}
-
-#[cfg(target_os = "linux")]
-fn linux_mount_info(device: &str) -> Option<(String, String)> {
-    let mounts = fs::read_to_string("/proc/mounts").ok()?;
-    let device_variants = [
-        format!("/dev/{}", device),
-        device.to_string(),
-    ];
-
-    for line in mounts.lines() {
-        let mut parts = line.split_whitespace();
-        let source = parts.next()?;
-        let mount_point = parts.next()?;
-        let fs_type = parts.next().unwrap_or("unknown");
-
-        if device_variants.iter().any(|candidate| source == candidate) {
-            return Some((mount_point.to_string(), fs_type.to_string()));
-        }
-    }
-
-    None
-}
-
-#[cfg(target_os = "linux")]
-fn linux_existing_device_names(drives: &[SystemDrive]) -> HashSet<String> {
-    drives
-        .iter()
-        .flat_map(|drive| {
-            let raw = drive.name.trim().to_string();
-            let mount = drive.mount_point.trim().to_string();
-            let mut names = Vec::new();
-
-            if !raw.is_empty() {
-                names.push(normalize_path_string(&device_basename(&raw)));
-                names.push(normalize_path_string(&raw));
-            }
-
-            if !mount.is_empty() {
-                names.push(normalize_path_string(&mount));
-            }
-
-            names
-        })
-        .filter(|value| !value.is_empty())
-        .collect()
-}
-
-#[cfg(target_os = "linux")]
-fn collect_linux_removable_drives(drives: &mut Vec<SystemDrive>) {
-    let seen = linux_existing_device_names(drives);
-    let Ok(entries) = fs::read_dir("/sys/class/block") else {
-        return;
-    };
-
-    for entry in entries.flatten() {
-        let device_name = entry.file_name().to_string_lossy().to_string();
-        if device_name.is_empty() || seen.contains(&normalize_path_string(&device_name)) {
-            continue;
-        }
-
-        let device_path = entry.path();
-        if device_path.join("partition").exists() {
-            continue;
-        }
-
-        let removable = read_trimmed_file(&device_path.join("removable")).map_or(false, |value| value == "1");
-        if !removable {
-            continue;
-        }
-
-        let (mount_point, file_system) = linux_mount_info(&device_name)
-            .unwrap_or_else(|| (String::new(), String::from("unknown")));
-        let total_space = linux_device_total_space(&device_name).unwrap_or(0);
-        let available_space = if mount_point.is_empty() {
-            0
-        } else {
-            get_disk_space(&mount_point).map(|info| info.available).unwrap_or(0)
-        };
-
-        drives.push(SystemDrive {
-            name: format!("/dev/{}", device_name),
-            mount_point,
-            total_space,
-            available_space,
-            file_system,
-            is_removable: true,
-            is_read_only: false,
-            smart_status: String::from("Unknown"),
-        });
-    }
-}
-
 fn is_root_mount(path: &str) -> bool {
     let normalized = normalize_path_string(path);
-    if normalized == "/" {
-        return true;
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        normalized.len() == 3 && normalized.ends_with(":/")
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        false
-    }
+    crate::platform::is_root_mount(&normalized)
 }
 
 pub fn get_disk_space(target_path: &str) -> Option<DiskSpaceInfo> {
@@ -244,7 +146,7 @@ pub fn get_disk_space(target_path: &str) -> Option<DiskSpaceInfo> {
         let mount = disk.mount_point();
         if target.starts_with(mount) {
             let match_len = mount.to_string_lossy().len();
-            if best_match.map_or(true, |(_, len)| match_len > len) {
+            if best_match.is_none_or(|(_, len)| match_len > len) {
                 best_match = Some((disk, match_len));
             }
         }
@@ -265,6 +167,13 @@ pub fn get_disk_space(target_path: &str) -> Option<DiskSpaceInfo> {
     }
 
     None
+}
+
+fn is_system_volume(mount: &str) -> bool {
+    #[cfg(windows)]
+    { std::env::var("SystemDrive").is_ok_and(|drive| drive.eq_ignore_ascii_case(mount.trim_end_matches(['/', '\\']))) }
+    #[cfg(not(windows))]
+    { mount == "/" }
 }
 
 pub fn get_system_drives() -> Vec<SystemDrive> {
@@ -288,19 +197,21 @@ pub fn get_system_drives() -> Vec<SystemDrive> {
             raw_name
         };
 
-        if is_pseudo_filesystem(&file_system) {
+        if !should_keep_mount(
+            &mount_str,
+            &file_system,
+            disk.total_space(),
+            is_removable,
+            std::env::consts::OS,
+        ) {
             continue;
         }
 
         let external_like = is_removable || is_external_mount(&mount_str);
-        let keep = external_like || is_root_mount(&mount_str);
-
-        if !keep || (!external_like && is_sensitive_mount_point(&mount_str)) {
-            continue;
-        }
 
         drives.push(SystemDrive {
             name,
+            is_system: is_system_volume(&mount_str),
             mount_point: mount_str.clone(),
             total_space: disk.total_space(),
             available_space: disk.available_space(),
@@ -311,8 +222,7 @@ pub fn get_system_drives() -> Vec<SystemDrive> {
         });
     }
 
-    #[cfg(target_os = "linux")]
-    collect_linux_removable_drives(&mut drives);
+    crate::platform::collect_extra_removable_drives(&mut drives);
 
     drives.sort_by(|a, b| {
         a.is_removable
@@ -348,7 +258,10 @@ pub fn list_directory_entries(target_path: &str) -> Result<Vec<DirectoryEntry>, 
         let size = if is_directory {
             0
         } else {
-            entry.metadata().map(|meta| meta.len()).unwrap_or(0)
+            entry
+                .metadata()
+                .map(|meta| crate::services::scanner::file_physical_size(&entry_path, &meta))
+                .unwrap_or(0)
         };
 
         entries.push(DirectoryEntry {
@@ -375,10 +288,6 @@ pub fn has_full_disk_access() -> bool {
 
 pub fn get_user_folders(app: &tauri::AppHandle) -> Vec<UserFolder> {
     crate::platform::get_user_folders(app)
-}
-
-pub fn get_system_root_folders() -> Vec<UserFolder> {
-    crate::platform::get_system_root_folders()
 }
 
 pub fn assemble_user_folders(standard_paths: Vec<(String, PathBuf)>) -> Vec<UserFolder> {
@@ -440,51 +349,35 @@ pub fn collect_user_folders(all_paths: Vec<(String, PathBuf)>) -> Vec<UserFolder
 }
 
 pub fn get_dir_size_parallel(path: &Path) -> u64 {
-    if !path.exists() || !path.is_dir() {
-        return 0;
-    }
-
-    if crate::platform::is_dir_size_parallel_excluded(&path.to_string_lossy()) {
-        return 0;
-    }
-
-    let mut size: u64 = 0;
-    let mut dirs = Vec::new();
-
-    if let Ok(entries) = fs::read_dir(path) {
-        for entry in entries.flatten() {
-            if let Ok(ft) = entry.file_type() {
-                if ft.is_symlink() {
-                    continue;
-                }
-                if ft.is_dir() {
-                    dirs.push(entry.path());
-                } else if let Ok(meta) = entry.metadata() {
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::MetadataExt;
-                        let physical = meta.blocks().saturating_mul(512);
-                        if physical > 0 {
-                            size += std::cmp::min(meta.len(), physical);
-                        } else {
-                            size += meta.len();
-                        }
-                    }
-                    #[cfg(not(unix))]
-                    {
-                        size += meta.len();
-                    }
-                }
-            }
-        }
-    }
-
-    let sub_size: u64 = dirs.into_par_iter().map(|p| get_dir_size_parallel(&p)).sum();
-    size + sub_size
+    crate::services::scanner::fast_dir_size(path)
 }
 
 #[allow(unused_variables)]
 fn get_disk_smart_status(mount_point: &str) -> String {
     crate::platform::get_disk_smart_status(mount_point)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn macos_keeps_external_and_secondary_volumes_while_filtering_system_volumes() {
+        assert!(should_keep_mount("/", "apfs", 500_000_000_000, false, "macos"));
+        assert!(should_keep_mount("/Volumes/Samsung T7", "apfs", 1_000_000_000_000, false, "macos"));
+        assert!(should_keep_mount("/Volumes/USB_STICK", "exfat", 64_000_000_000, true, "macos"));
+        assert!(!should_keep_mount("/System/Volumes/Data", "apfs", 500_000_000_000, false, "macos"));
+        assert!(!should_keep_mount("/System/Volumes/VM", "apfs", 500_000_000_000, false, "macos"));
+    }
+
+    #[test]
+    fn linux_keeps_secondary_internal_disks_and_pendrives() {
+        assert!(should_keep_mount("/", "ext4", 500_000_000_000, false, "linux"));
+        assert!(should_keep_mount("/data", "ext4", 2_000_000_000_000, false, "linux"));
+        assert!(should_keep_mount("/home", "btrfs", 1_000_000_000_000, false, "linux"));
+        assert!(should_keep_mount("/run/media/user/USB", "vfat", 32_000_000_000, true, "linux"));
+        assert!(!should_keep_mount("/boot/efi", "vfat", 512_000_000, false, "linux"));
+        assert!(!should_keep_mount("/tmp", "tmpfs", 8_000_000_000, false, "linux"));
+    }
 }
 

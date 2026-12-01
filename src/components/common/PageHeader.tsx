@@ -26,8 +26,8 @@ export const PageHeader: React.FC<PageHeaderProps> = React.memo(({
           </Button>
         )}
         <div>
-          <h1 className="text-xl font-bold text-slate-100">{title}</h1>
-          {subtitle && <p className="text-[11px] text-slate-400 mt-0.5">{subtitle}</p>}
+          <h1 className="text-xl font-bold text-text-primary">{title}</h1>
+          {subtitle && <p className="text-[11px] text-text-secondary mt-0.5">{subtitle}</p>}
         </div>
       </div>
       {rightAction && <div>{rightAction}</div>}

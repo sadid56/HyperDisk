@@ -5,7 +5,6 @@ import {
   ExternalLink,
   Copy,
   Trash2,
-  FolderPlus,
   ShieldAlert,
   Terminal,
 } from 'lucide-react';
@@ -23,7 +22,6 @@ interface ContextMenuProps {
   onReveal: (path: string) => void;
   onDelete: (node: FileNode) => void;
   onCopyPath: (path: string) => void;
-  onCreateSubfolder?: (node: FileNode) => void;
   onOpenInTerminal: (path: string) => void;
 }
 
@@ -37,7 +35,6 @@ export const ContextMenu: React.FC<ContextMenuProps> = React.memo(({
   onReveal,
   onDelete,
   onCopyPath,
-  onCreateSubfolder,
   onOpenInTerminal,
 }) => {
   const resolvedPath = getFullPath(node.id, flatNodes);
@@ -69,17 +66,6 @@ export const ContextMenu: React.FC<ContextMenuProps> = React.memo(({
             icon: <FolderOpen className="w-4 h-4 text-accent-purple" />,
             onClick: () => onNavigate(node.id),
           },
-          ...(onCreateSubfolder
-            ? [
-                {
-                  type: 'item' as const,
-                  key: 'create-folder',
-                  label: 'Create Folder',
-                  icon: <FolderPlus className="w-4 h-4 text-accent-purple" />,
-                  onClick: () => onCreateSubfolder(node),
-                },
-              ]
-            : []),
         ]
       : []),
     {
@@ -93,7 +79,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = React.memo(({
       type: 'item' as const,
       key: 'open-terminal',
       label: 'Open in Terminal',
-      icon: <Terminal className="w-4 h-4 text-emerald-400" />,
+      icon: <Terminal className="w-4 h-4 text-success" />,
       onClick: () => onOpenInTerminal(resolvedPath),
     },
     {
@@ -109,7 +95,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = React.memo(({
           type: 'custom' as const,
           key: 'protected-path',
           content: (
-            <div className="px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-400 flex items-center gap-2 text-[11px] font-semibold">
+            <div className="px-2.5 py-1.5 rounded-lg bg-warning/10 border border-warning/20 text-warning flex items-center gap-2 text-[11px] font-semibold">
               <ShieldAlert className="w-4 h-4 shrink-0" />
               <span>Protected System Path</span>
             </div>

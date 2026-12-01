@@ -11,11 +11,11 @@ export interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
 }
 
 const variantStyles: Record<NonNullable<CardProps["variant"]>, string> = {
-  default: "bg-surface/60 border border-surface-border rounded-2xl shadow-sm",
-  subtle: "bg-background/60 border border-surface-border rounded-2xl",
-  ghost: "bg-transparent border border-surface-border/60 rounded-2xl",
+  default: "bg-surface border border-surface-border rounded-xl shadow-sm",
+  subtle: "bg-surface-subtle border border-surface-border rounded-xl",
+  ghost: "bg-transparent border border-surface-border/60 rounded-xl",
   interactive:
-    "bg-background/60 border border-surface-border rounded-2xl shadow-sm hover:bg-surface-hover hover:border-slate-500 transition-all cursor-pointer text-left",
+    "bg-surface border border-surface-border rounded-xl shadow-sm hover:bg-surface-hover hover:border-border-strong transition-colors cursor-pointer text-left",
 };
 
 const paddingStyles: Record<NonNullable<CardProps["padding"]>, string> = {
@@ -40,7 +40,7 @@ export const Card = React.forwardRef<HTMLDivElement, CardProps>(
     ref
   ) => {
     const selectedStyle = selected
-      ? "bg-accent-purple/20 border-accent-purple text-slate-100 font-bold shadow-md"
+      ? "bg-accent-soft border-accent text-text-primary font-bold shadow-md"
       : "";
 
     const Component = as as any;

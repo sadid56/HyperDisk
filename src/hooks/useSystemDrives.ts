@@ -1,86 +1,50 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
+import { useQuery, useQueries, useQueryClient } from '@tanstack/react-query';
 import { invoke } from '@tauri-apps/api/core';
 import { SystemDrive, UserFolder } from '../types';
 
 export function useSystemDrives() {
-  const [drives, setDrives] = useState<SystemDrive[]>([]);
-  const [folders, setFolders] = useState<UserFolder[]>([]);
-  const [systemRootFolders, setSystemRootFolders] = useState<UserFolder[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [foldersLoading, setFoldersLoading] = useState<boolean>(true);
+  const queryClient = useQueryClient();
+
+  const drivesQuery = useQuery({
+    queryKey: ['system-drives'],
+    queryFn: () => invoke<SystemDrive[]>('fetch_system_drives'),
+  });
+
+  const foldersQuery = useQuery({
+    queryKey: ['user-folders'],
+    queryFn: () => invoke<UserFolder[]>('fetch_user_folders'),
+  });
+
+  const rawFolders = useMemo(() => foldersQuery.data ?? [], [foldersQuery.data]);
+
+  const sizeQueries = useQueries({
+    queries: rawFolders.map((folder) => ({
+      queryKey: ['folder-size', folder.path],
+      queryFn: () => invoke<number>('fetch_folder_size', { path: folder.path }),
+      staleTime: 5 * 60_000,
+    })),
+  });
+
+  const folders = useMemo<UserFolder[]>(() => {
+    return rawFolders.map((folder, idx) => ({
+      ...folder,
+      size: sizeQueries[idx]?.data ?? folder.size,
+    }));
+  }, [rawFolders, sizeQueries]);
 
   const refetch = useCallback(async () => {
-    setLoading(true);
-    setFoldersLoading(true);
-    try {
-      const [fetchedDrives, fetchedFolders, fetchedSystemRoot] = await Promise.all([
-        invoke<SystemDrive[]>('fetch_system_drives'),
-        invoke<UserFolder[]>('fetch_user_folders'),
-        invoke<UserFolder[]>('fetch_system_root_folders'),
-      ]);
-      setDrives(fetchedDrives || []);
-      setFolders(fetchedFolders || []);
-      setSystemRootFolders(fetchedSystemRoot || []);
-
-      const sizePromises: Promise<void>[] = [];
-
-      // Kick off background size fetching
-      if (fetchedFolders && fetchedFolders.length > 0) {
-        fetchedFolders.forEach((folder, idx) => {
-          const p = invoke<number>('fetch_folder_size', { path: folder.path })
-            .then(size => {
-              setFolders(prev => {
-                const newFolders = [...prev];
-                if (newFolders[idx]) {
-                  newFolders[idx].size = size;
-                }
-                return newFolders;
-              });
-            })
-            .catch(console.error);
-          sizePromises.push(p);
-        });
-      }
-
-      if (fetchedSystemRoot && fetchedSystemRoot.length > 0) {
-        fetchedSystemRoot.forEach((folder, idx) => {
-          const p = invoke<number>('fetch_folder_size', { path: folder.path })
-            .then(size => {
-              setSystemRootFolders(prev => {
-                const newFolders = [...prev];
-                if (newFolders[idx]) {
-                  newFolders[idx].size = size;
-                }
-                return newFolders;
-              });
-            })
-            .catch(console.error);
-          sizePromises.push(p);
-        });
-      }
-
-      Promise.all(sizePromises).finally(() => {
-        setFoldersLoading(false);
-      });
-
-    } catch (err) {
-      console.error('Failed to fetch system drives or user folders:', err);
-      setFoldersLoading(false);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    refetch();
-  }, [refetch]);
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['system-drives'] }),
+      queryClient.invalidateQueries({ queryKey: ['user-folders'] }),
+      queryClient.invalidateQueries({ queryKey: ['folder-size'] }),
+    ]);
+  }, [queryClient]);
 
   return {
-    drives,
+    drives: drivesQuery.data ?? [],
     folders,
-    systemRootFolders,
-    loading,
-    foldersLoading,
+    loading: drivesQuery.isPending,
     refetch,
   };
 }

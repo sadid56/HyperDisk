@@ -1,3 +1,4 @@
+import { isMacPlatform } from "../utils/pathUtils";
 import { Settings, Search, RefreshCw, Folder } from "lucide-react";
 import { Button } from "../components/ui/Button";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -42,14 +43,14 @@ export const Header: React.FC<HeaderProps> = React.memo(
         <div className='relative w-80'>
           <button
             onClick={onOpenSearchModal}
-            className='w-full bg-slate-950/5 dark:bg-slate-950/40 border border-surface-border hover:bg-slate-950/10 dark:hover:bg-slate-950/50 transition-colors rounded-lg py-1.5 pl-3 pr-3 text-slate-400 text-xs flex items-center justify-between cursor-pointer focus:outline-none'
+            className='w-full bg-surface-subtle border border-surface-border hover:bg-surface-hover hover:border-border-strong transition-colors rounded-lg py-1.5 pl-3 pr-3 text-text-secondary text-xs flex items-center justify-between cursor-pointer focus:outline-none'
           >
             <div className='flex items-center gap-2'>
-              <Search className='w-3.5 h-3.5 text-slate-500' />
+              <Search className='w-3.5 h-3.5 text-text-muted' />
               <span>Search folders or files...</span>
             </div>
-            <kbd className='font-sans text-[10px] bg-slate-950/5 dark:bg-slate-800 px-1.5 py-0.5 rounded text-slate-500 font-bold border border-surface-border'>
-              ⌘ K
+            <kbd className='font-sans text-[10px] bg-track px-1.5 py-0.5 rounded text-text-muted font-bold border border-surface-border'>
+              {isMacPlatform() ? "⌘ K" : "Ctrl K"}
             </kbd>
           </button>
         </div>
@@ -67,7 +68,7 @@ export const Header: React.FC<HeaderProps> = React.memo(
               <Settings className='w-3.5 h-3.5' />
             </Button>
             {updateAvailable && (
-              <span className='absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-indigo-500  pointer-events-none' />
+              <span className='absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-accent pointer-events-none' />
             )}
           </div>
 

@@ -28,7 +28,21 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      '@': path.resolve(__dirname, './src'),
+      '@': path.resolve(import.meta.dirname, './src'),
+    },
+  },
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: 'vendor-react', test: /node_modules[\\/](react|react-dom|react-router|react-router-dom)/ },
+            { name: 'vendor-query', test: /node_modules[\\/]@tanstack[\\/]react-query/ },
+            { name: 'vendor-icons', test: /node_modules[\\/]lucide-react/ },
+            { name: 'vendor-tauri', test: /node_modules[\\/]@tauri-apps/ },
+          ],
+        },
+      },
     },
   },
 });

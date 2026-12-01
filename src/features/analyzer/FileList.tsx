@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useRef, useCallback } from 'react';
 import { MoreVertical, Search } from 'lucide-react';
 import { FileNode } from '../../types';
 import { formatBytes, formatDate, getFileCategory } from "../../utils/formatters";
@@ -6,8 +6,11 @@ import { Skeleton } from "../../components/ui/Skeleton";
 
 interface FileListItemProps {
   child: FileNode;
+  parentSize: number;
+  isScanning?: boolean;
   isHovered: boolean;
   isSelected: boolean;
+  registerRowRef: (id: number, el: HTMLDivElement | null) => void;
   onSelectNode: (node: FileNode) => void;
   onNavigate: (nodeId: number) => void;
   onHoverNode: (node: FileNode | null) => void;
@@ -16,8 +19,11 @@ interface FileListItemProps {
 
 const FileListItem = React.memo<FileListItemProps>(({
   child,
+  parentSize,
+  isScanning = false,
   isHovered,
   isSelected,
+  registerRowRef,
   onSelectNode,
   onNavigate,
   onHoverNode,
@@ -25,45 +31,77 @@ const FileListItem = React.memo<FileListItemProps>(({
 }) => {
   const category = getFileCategory(child.name, child.isDirectory);
   const Icon = category.Icon;
+  const pct = parentSize > 0 && !child.isSymlink ? Math.min(100, (child.size / parentSize) * 100) : 0;
+  const isWaitingForSize = isScanning && child.isDirectory && !child.isSymlink && child.size === 0;
+
+  const handleRowRef = useCallback(
+    (el: HTMLDivElement | null) => registerRowRef(child.id, el),
+    [registerRowRef, child.id]
+  );
+
   return (
     <div
+      ref={handleRowRef}
       onClick={() => onSelectNode(child)}
-      onDoubleClick={() => {
-        if (child.isDirectory) onNavigate(child.id);
-      }}
+      onDoubleClick={() => { if (child.isDirectory) onNavigate(child.id); }}
       onMouseEnter={() => onHoverNode(child)}
       onMouseLeave={() => onHoverNode(null)}
       onContextMenu={(e) => onContextMenu(e, child)}
-      className={`group flex items-center gap-3 px-4 py-2.5 transition-all cursor-pointer text-xs border-l-2 border-b ${
+      className={`group flex items-center gap-3 px-4 py-2.5 transition-colors cursor-pointer text-xs border-l-2 border-b ${
         isHovered || isSelected
-          ? "bg-surface-hover/90 border-sky-500 border-b-transparent"
-          : "bg-transparent border-transparent border-b-surface-border/50 hover:bg-surface/60"
+          ? "bg-surface-hover border-accent border-b-transparent"
+          : "bg-transparent border-transparent border-b-surface-border/60 hover:bg-surface"
       }`}
     >
       <Icon className={`w-4 h-4 shrink-0 ${category.color}`} />
 
-      <div className='flex-1 min-w-0'>
+      <div className='flex-1 min-w-0 space-y-1'>
         <div className='flex items-center justify-between gap-2'>
-          <span className='font-medium text-slate-200 truncate group-hover:text-white' title={child.name}>
+          <span className='font-medium text-text-primary truncate' title={child.name}>
             {child.name}
           </span>
+          {!child.isSymlink && parentSize > 0 && (
+            <span className='text-[10px] font-mono tabular-nums text-text-muted shrink-0'>
+              {isWaitingForSize ? "…" : pct >= 0.1 ? `${pct.toFixed(1)}%` : "<0.1%"}
+            </span>
+          )}
         </div>
-        {child.createdAt && <p className='text-[10px] text-slate-500 mt-0.5'>{formatDate(child.createdAt)}</p>}
+        {!child.isSymlink && parentSize > 0 ? (
+          <div className='h-1 w-full rounded-full bg-track overflow-hidden'>
+            <div
+              className={`h-full rounded-full bg-accent-emphasis transition-[width] duration-200 ease-out ${
+                isWaitingForSize ? "animate-pulse opacity-40" : ""
+              }`}
+              style={{ width: `${isWaitingForSize ? 18 : Math.max(pct > 0 ? 2 : 0, pct)}%` }}
+            />
+          </div>
+        ) : child.createdAt ? (
+          <p className='text-[10px] text-text-muted'>{formatDate(child.createdAt)}</p>
+        ) : null}
       </div>
+
       {child.isSymlink ? (
-        <span className='px-1.5 py-0.5 rounded bg-slate-900/10 dark:bg-slate-800/80 text-[10px] text-slate-400 border border-surface-border font-semibold shrink-0 select-none' title="Symbolic Link (Skipped to prevent double counting)">
+        <span
+          className='px-1.5 py-0.5 rounded bg-surface-subtle text-[10px] text-text-secondary border border-surface-border font-semibold shrink-0 select-none'
+          title="Symbolic Link (Skipped to prevent double counting)"
+        >
           Symlink
         </span>
+      ) : isWaitingForSize ? (
+        <div className='w-16 flex justify-end shrink-0'>
+          <Skeleton width={46} height={12} rounded='sm' />
+        </div>
       ) : (
-        <span className='font-mono text-[11px] text-slate-400 font-semibold shrink-0'>{formatBytes(child.size)}</span>
+        <span className='font-mono tabular-nums text-[11px] text-text-secondary font-semibold shrink-0 w-16 text-right'>
+          {formatBytes(child.size)}
+        </span>
       )}
+
       <button
-        onClick={(e) => {
-          e.stopPropagation();
-          onContextMenu(e, child);
-        }}
-        className='p-1 rounded-md text-slate-500 hover:text-slate-200 hover:bg-surface-border/50 opacity-0 group-hover:opacity-100 transition-opacity'
+        onClick={(e) => { e.stopPropagation(); onContextMenu(e, child); }}
+        className='p-1 rounded-md text-text-muted hover:text-text-primary hover:bg-surface-hover opacity-0 group-hover:opacity-100 transition-opacity'
         title='More actions'
+        aria-label='More actions'
       >
         <MoreVertical className='w-4 h-4' />
       </button>
@@ -78,6 +116,7 @@ interface FileListProps {
   flatNodes: FileNode[];
   searchQuery: string;
   isScanning?: boolean;
+  showHidden?: boolean;
   hoveredNode: FileNode | null;
   selectedNode: FileNode | null;
   onHoverNode: (node: FileNode | null) => void;
@@ -87,53 +126,61 @@ interface FileListProps {
 }
 
 const MAX_SEARCH_RESULTS = 100;
+const INITIAL_LIMIT = 100;
+const PAGE_SIZE = 150;
 
 export const FileList: React.FC<FileListProps> = React.memo(
-  ({ activeNode, flatNodes, searchQuery, isScanning, hoveredNode, selectedNode, onHoverNode, onSelectNode, onNavigate, onContextMenu }) => {
+  ({ activeNode, flatNodes, searchQuery, isScanning = false, showHidden = true, hoveredNode, selectedNode, onHoverNode, onSelectNode, onNavigate, onContextMenu }) => {
     const isSearching = searchQuery.trim().length > 0;
-    const [limit, setLimit] = useState(100);
+    const [limit, setLimit] = useState(INITIAL_LIMIT);
     const [prevActiveNodeId, setPrevActiveNodeId] = useState<number | null>(null);
 
-    // Reset pagination limit when navigating to a different directory
-    if (activeNode && activeNode.id !== prevActiveNodeId) {
-      setLimit(100);
-      setPrevActiveNodeId(activeNode.id);
+    const listContainerRef = useRef<HTMLDivElement | null>(null);
+
+    if ((activeNode?.id ?? null) !== prevActiveNodeId) {
+      if (limit !== INITIAL_LIMIT) setLimit(INITIAL_LIMIT);
+      setPrevActiveNodeId(activeNode?.id ?? null);
     }
 
-    const { displayChildren } = useMemo(() => {
-      if (!activeNode) return { displayChildren: [], totalMatches: 0 };
+    const { visibleChildren, totalCount, hiddenCount } = useMemo(() => {
+      if (!activeNode) return { visibleChildren: [] as FileNode[], totalCount: 0, hiddenCount: 0 };
 
       if (isSearching) {
         const q = searchQuery.toLowerCase().trim();
         const matches: FileNode[] = [];
-
-        for (let i = 0; i < flatNodes.length; i++) {
+        for (let i = 0; i < flatNodes.length && matches.length < MAX_SEARCH_RESULTS; i++) {
           const node = flatNodes[i];
           if (node && node.name && node.name.toLowerCase().includes(q)) {
+            if (!showHidden && node.name.startsWith(".")) continue;
             matches.push(node);
-            if (matches.length >= MAX_SEARCH_RESULTS) {
-              break;
-            }
           }
         }
-
-        return { displayChildren: matches, totalMatches: matches.length };
+        return { visibleChildren: matches, totalCount: matches.length, hiddenCount: 0 };
       }
 
-      if (Array.isArray(activeNode.childIds)) {
-        const children = activeNode.childIds.map((id) => flatNodes[id]).filter((n): n is FileNode => Boolean(n));
-        return { displayChildren: children, totalMatches: children.length };
+      const ids = Array.isArray(activeNode.childIds) ? activeNode.childIds : [];
+      const filtered: FileNode[] = [];
+      let hidden = 0;
+      for (let i = 0; i < ids.length; i++) {
+        const node = flatNodes[ids[i]];
+        if (!node) continue;
+        if (!showHidden && node.name.startsWith(".")) {
+          hidden++;
+          continue;
+        }
+        filtered.push(node);
       }
 
-      return { displayChildren: [], totalMatches: 0 };
-    }, [activeNode, flatNodes, searchQuery, isSearching]);
+      return {
+        visibleChildren: filtered.slice(0, limit),
+        totalCount: filtered.length,
+        hiddenCount: hidden,
+      };
+    }, [activeNode, flatNodes, searchQuery, isSearching, limit, showHidden]);
 
-    // Limit rendering for superior performance on folders with thousands of files
-    const visibleChildren = useMemo(() => {
-      return displayChildren.slice(0, limit);
-    }, [displayChildren, limit]);
+    const registerRowRef = useCallback((_id: number, _el: HTMLDivElement | null) => {}, []);
 
-    if (!activeNode || (isScanning && displayChildren.length === 0)) {
+    if (!activeNode || (isScanning && visibleChildren.length === 0)) {
       return (
         <div className='flex-1 flex flex-col min-h-0'>
           <div className='flex-1 overflow-hidden divide-y divide-surface-border/50'>
@@ -153,33 +200,46 @@ export const FileList: React.FC<FileListProps> = React.memo(
       );
     }
 
-    if (displayChildren.length === 0) {
+    if (totalCount === 0) {
       return (
-        <div className='flex-1 flex items-center justify-center p-6 text-slate-500 text-xs font-medium'>
-          {isSearching ? `No matches found for "${searchQuery}"` : "This folder contains no items."}
+        <div className='flex-1 flex items-center justify-center p-6 text-text-muted text-xs font-medium text-center'>
+          {isSearching
+            ? `No matches found for "${searchQuery}"`
+            : hiddenCount > 0
+              ? `Only hidden dot-files (${hiddenCount}) in this folder.`
+              : "This folder contains no items."}
         </div>
       );
     }
 
+    const showMore = !isSearching && totalCount > limit;
+    const remaining = totalCount - limit;
+
     return (
       <div className='flex-1 flex flex-col min-h-0'>
         {isSearching && (
-          <div className='px-4 py-1.5 bg-accent-purple/10 border-b border-accent-purple/20 text-[11px] text-accent-purple font-medium flex items-center justify-between'>
+          <div className='px-4 py-1.5 bg-accent-soft border-b border-accent/25 text-[11px] text-accent font-medium flex items-center justify-between'>
             <span className='flex items-center gap-1.5'>
               <Search className='w-3 h-3' />
-              Showing top {displayChildren.length} search matches
+              Showing top {visibleChildren.length} search matches
             </span>
-            <span className='text-[10px] text-slate-400'>Limited for speed</span>
+            <span className='text-[10px] text-text-secondary'>Limited for speed</span>
           </div>
         )}
 
-        <div className='flex-1 overflow-y-scroll overflow-x-hidden scrollbar-stable divide-y divide-surface-border/50'>
+        <div
+          ref={listContainerRef}
+          className='relative flex-1 overflow-y-scroll overflow-x-hidden scrollbar-stable divide-y divide-surface-border/50'
+        >
           {visibleChildren.map((child) => (
             <FileListItem
               key={child.id}
               child={child}
+              parentSize={activeNode?.size ?? 0}
+              isScanning={isScanning}
               isHovered={hoveredNode?.id === child.id}
               isSelected={selectedNode?.id === child.id}
+              registerRowRef={registerRowRef}
               onSelectNode={onSelectNode}
               onNavigate={onNavigate}
               onHoverNode={onHoverNode}
@@ -187,13 +247,13 @@ export const FileList: React.FC<FileListProps> = React.memo(
             />
           ))}
 
-          {displayChildren.length > limit && (
+          {showMore && (
             <div className='p-3.5 flex justify-center bg-surface/10 border-t border-surface-border/30'>
               <button
-                onClick={() => setLimit((prev) => prev + 150)}
-                className='px-4 py-1.5 rounded-lg text-xs font-semibold text-accent-purple border border-accent-purple/20 bg-accent-purple/5 hover:bg-accent-purple/15 hover:border-accent-purple/35 transition-all cursor-pointer'
+                onClick={() => setLimit((prev) => prev + PAGE_SIZE)}
+                className='px-4 py-1.5 rounded-lg text-xs font-semibold text-accent border border-accent/25 bg-accent-soft hover:opacity-90 transition-opacity cursor-pointer'
               >
-                Show more (+{displayChildren.length - limit} items remaining)
+                Show more (+{remaining} items remaining)
               </button>
             </div>
           )}
@@ -203,5 +263,4 @@ export const FileList: React.FC<FileListProps> = React.memo(
   },
 );
 
-
-
+FileList.displayName = "FileList";

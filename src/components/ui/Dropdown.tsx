@@ -1,4 +1,5 @@
-import React, { useEffect, useRef } from "react";
+import React, { useRef } from "react";
+import { useOutsideClick } from "../../hooks/useOutsideClick";
 
 export interface DropdownItemProps {
   icon?: React.ReactNode;
@@ -22,9 +23,9 @@ export interface DropdownContainerProps {
 
 export const DropdownItem: React.FC<DropdownItemProps> = ({ icon, label, onClick, variant = "default", disabled = false }) => {
   const variantStyles = {
-    default: "text-slate-200 hover:bg-surface-hover hover:text-white",
-    danger: "text-rose-400 hover:bg-rose-500/20 hover:text-rose-300",
-    warning: "text-amber-400 hover:bg-amber-500/20 hover:text-amber-300",
+    default: "text-text-secondary hover:bg-surface-hover hover:text-text-primary",
+    danger: "text-danger hover:bg-danger/15 hover:text-danger",
+    warning: "text-warning hover:bg-warning/15 hover:text-warning",
   };
 
   return (
@@ -45,16 +46,7 @@ export const DropdownDivider: React.FC = () => {
 
 export const Dropdown: React.FC<DropdownContainerProps> = ({ x, y, header, onClose, children, width = "w-52", className = "" }) => {
   const menuRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        onClose();
-      }
-    };
-    window.addEventListener("mousedown", handleClickOutside);
-    return () => window.removeEventListener("mousedown", handleClickOutside);
-  }, [onClose]);
+  useOutsideClick(menuRef, onClose);
 
   const style: React.CSSProperties = {};
   if (x !== undefined && y !== undefined) {
@@ -72,7 +64,7 @@ export const Dropdown: React.FC<DropdownContainerProps> = ({ x, y, header, onClo
       className={`z-50 ${width} bg-surface/95 backdrop-blur-xl border border-surface-border rounded-xl shadow-2xl p-1.5 space-y-0.5 animate-in fade-in zoom-in-95 duration-100 text-xs select-none ${className}`}
     >
       {header && (
-        <div className='px-2.5 pb-2 pt-1 border-b border-surface-border text-[11px] font-semibold text-slate-300 truncate mb-1.5'>
+        <div className='px-2.5 pb-2 pt-1 border-b border-surface-border text-[11px] font-semibold text-text-secondary truncate mb-1.5'>
           {header}
         </div>
       )}

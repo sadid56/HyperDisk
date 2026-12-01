@@ -1,4 +1,6 @@
 {
+  "rust-analyzer.linkedProjects": ["./src-tauri/Cargo.toml"],
+  "rust-analyzer.cargo.buildScripts.enable": true,
   "tailwindCSS.experimental.configFile": "src/index.css",
   "tailwindCSS.includeLanguages": {
     "typescript": "javascript",
@@ -12,6 +14,7 @@
   "cSpell.words": [
     "aerodisk",
     "appimage",
+    "clippy",
     "libc",
     "nsis",
     "Rescan",
@@ -22,6 +25,7 @@
     "systempreferences",
     "tauri",
     "unlisten",
+    "unlisteners",
     "USERPROFILE"
   ]
 }

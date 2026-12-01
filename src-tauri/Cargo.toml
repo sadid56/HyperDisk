@@ -1,6 +1,6 @@
 [package]
 name = "hyperdisk"
-version = "2.1.0"
+version = "0.0.0"
 description = "High-performance disk usage analyzer with a polished desktop experience"
 authors = ["Sadid <sadidhasan56@gmail.com>"]
 edition = "2021"
@@ -10,6 +10,7 @@ default-run = "hyperdisk"
 tauri-build = { version = "2.0", features = [] }
 
 [dependencies]
+same-file = "1"
 tauri = { version = "2.2", features = ["tray-icon"] }
 notify-rust = "4"
 tauri-plugin-dialog = "2.2"
@@ -25,10 +26,17 @@ tokio = { version = "1", features = ["rt-multi-thread"] }
 dirs = "6.0"
 libc = "0.2"
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Ioctl"] }
+
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
 
 [profile.dev]
+opt-level = 0
+incremental = false
+
+[profile.dev.package."*"]
 opt-level = 3
 

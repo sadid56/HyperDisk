@@ -1,6 +1,14 @@
-import React from 'react';
-import { Download, X, ArrowUpCircle, RotateCcw, CheckCircle2, AlertTriangle } from 'lucide-react';
-import { Button } from '../ui/Button';
+import React, { useEffect } from "react";
+import {
+  Download,
+  X,
+  ArrowUpCircle,
+  RotateCcw,
+  CheckCircle2,
+  AlertTriangle,
+  ExternalLink,
+} from "lucide-react";
+import { Button } from "../ui/Button";
 
 interface UpdateModalProps {
   isOpen: boolean;
@@ -10,179 +18,223 @@ interface UpdateModalProps {
   progressPercent: number;
   readyToRestart: boolean;
   error: string | null;
+  canAutoInstall?: boolean;
   onConfirm: () => Promise<void>;
+  onDownload?: () => Promise<void>;
   onRestart: () => Promise<void>;
   onSkip: () => void;
   onRetry?: () => Promise<void>;
 }
 
-export const UpdateModal: React.FC<UpdateModalProps> = React.memo(({
-  isOpen,
-  version,
-  body,
-  installing,
-  progressPercent,
-  readyToRestart,
-  error,
-  onConfirm,
-  onRestart,
-  onSkip,
-  onRetry,
-}) => {
-  if (!isOpen) return null;
+export const UpdateModal: React.FC<UpdateModalProps> = React.memo(
+  ({
+    isOpen,
+    version,
+    body,
+    installing,
+    progressPercent,
+    readyToRestart,
+    error,
+    canAutoInstall = true,
+    onConfirm,
+    onDownload,
+    onRestart,
+    onSkip,
+    onRetry,
+  }) => {
+    useEffect(() => {
+      if (!isOpen || installing) return;
+      const handleKeyDown = (e: KeyboardEvent) => {
+        if (e.key === "Escape") onSkip();
+      };
+      window.addEventListener("keydown", handleKeyDown);
+      return () => window.removeEventListener("keydown", handleKeyDown);
+    }, [isOpen, installing, onSkip]);
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-md select-none animate-in fade-in duration-200">
-      <div className="relative w-full max-w-md bg-surface/90 border border-surface-border rounded-2xl shadow-2xl p-6 flex flex-col gap-5 overflow-hidden animate-in zoom-in-95 duration-200 bg-glow">
-        
-        {/* Header */}
-        <div className="flex items-start justify-between">
-          <div className="flex items-center gap-3">
-            <div className={`w-10 h-10 rounded-xl border flex items-center justify-center ${
-              readyToRestart
-                ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-400'
-                : error
-                  ? 'bg-rose-500/20 border-rose-500/40 text-rose-400'
-                  : 'bg-accent-purple/20 border-accent-purple/40 text-accent-purple'
-            }`}>
-              {readyToRestart ? (
-                <CheckCircle2 className="w-6 h-6" />
-              ) : error ? (
-                <AlertTriangle className="w-6 h-6" />
-              ) : (
-                <ArrowUpCircle className="w-6 h-6 animate-pulse" />
-              )}
-            </div>
-            <div>
-              <h2 className="text-base font-bold text-text-primary">
-                {readyToRestart ? 'Update Ready' : error ? 'Update Error' : 'Update Available'}
-              </h2>
-              <p className="text-[11px] text-text-muted mt-0.5">
-                {readyToRestart
-                  ? `HyperDisk v${version} has been installed successfully`
-                  : error
-                    ? 'Something went wrong during the update'
-                    : `A new version of HyperDisk is ready (v${version})`
-                }
-              </p>
-            </div>
-          </div>
-          {!installing && !readyToRestart && (
-            <Button
-              variant="outline"
-              size="icon"
-              onClick={onSkip}
-            >
-              <X className="w-4 h-4" />
-            </Button>
-          )}
-        </div>
+    if (!isOpen) return null;
 
-        {/* Error Display */}
-        {error && (
-          <div className="p-3.5 bg-rose-500/10 border border-rose-500/25 rounded-xl">
-            <p className="text-[11px] text-rose-300 leading-relaxed">{error}</p>
-          </div>
-        )}
+    const clampedProgress = Math.min(100, Math.max(0, Math.round(progressPercent)));
 
-        {/* Release Notes (hidden when ready to restart or error without notes) */}
-        {!readyToRestart && !error && (
-          <div className="flex flex-col gap-2">
-            <h3 className="text-xs font-bold text-text-secondary">Release Notes:</h3>
-            <div className="max-h-40 overflow-y-auto p-3.5 bg-background/50 border border-surface-border rounded-xl text-[11px] text-text-muted leading-relaxed font-sans scrollbar-thin scrollbar-thumb-surface-border whitespace-pre-wrap select-text">
-              {body || 'This update contains stability improvements, speed optimizations, and bug fixes.'}
-            </div>
-          </div>
-        )}
+    const statusMeta = readyToRestart
+      ? {
+          icon: <CheckCircle2 className='w-4 h-4' />,
+          tone: "bg-success/10 border-success/25 text-success",
+          title: "Ready to Restart",
+          subtitle: "Update installed. Restart HyperDisk to apply changes.",
+        }
+      : error
+        ? {
+            icon: <AlertTriangle className='w-4 h-4' />,
+            tone: "bg-danger/10 border-danger/25 text-danger",
+            title: "Update Failed",
+            subtitle: "Could not complete the update process.",
+          }
+        : {
+            icon: <ArrowUpCircle className='w-4 h-4' />,
+            tone: "bg-accent-soft border-accent/25 text-accent",
+            title: installing ? "Installing Update" : "Update Available",
+            subtitle: installing
+              ? "Downloading and verifying update package..."
+              : "A new release of HyperDisk is ready.",
+          };
 
-        {/* Ready to Restart State */}
-        {readyToRestart && (
-          <div className="flex flex-col gap-3">
-            <div className="p-4 bg-emerald-500/10 border border-emerald-500/25 rounded-xl space-y-2">
-              <p className="text-xs text-emerald-300 font-semibold">Update installed successfully!</p>
-              <p className="text-[11px] text-emerald-400/80 leading-relaxed">
-                HyperDisk v{version} is ready. Restart the application to apply the update and enjoy the latest features.
-              </p>
+    return (
+      <div
+        role='dialog'
+        aria-modal='true'
+        aria-labelledby='update-modal-title'
+        className='fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-sm select-none animate-in fade-in duration-150'
+      >
+        <div className='w-full max-w-md bg-surface border border-surface-border rounded-xl p-5 space-y-4 animate-in zoom-in-95 duration-150'>
+          {/* Header */}
+          <div className='flex items-start justify-between gap-3'>
+            <div className='flex items-start gap-3 min-w-0'>
+              <div
+                className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 mt-0.5 ${statusMeta.tone}`}
+              >
+                {statusMeta.icon}
+              </div>
+              <div className='min-w-0'>
+                <div className='flex items-center gap-2'>
+                  <h2
+                    id='update-modal-title'
+                    className='text-sm font-semibold tracking-tight text-text-primary'
+                  >
+                    {statusMeta.title}
+                  </h2>
+                  {version && (
+                    <span className='px-1.5 py-0.5 rounded bg-surface-subtle border border-surface-border text-[10px] font-mono text-text-secondary'>
+                      v{version}
+                    </span>
+                  )}
+                </div>
+                <p className='text-xs text-text-secondary mt-0.5 leading-snug'>
+                  {statusMeta.subtitle}
+                </p>
+              </div>
             </div>
-            <div className="flex items-center justify-end gap-3 pt-1">
+
+            {!installing && (
               <Button
-                variant="outline"
+                variant='ghost'
+                size='icon-sm'
                 onClick={onSkip}
+                aria-label='Close update dialog'
+                className='text-text-muted hover:text-text-primary shrink-0'
               >
-                Restart Later
-              </Button>
-              <Button
-                variant="primary"
-                onClick={onRestart}
-                leftIcon={<RotateCcw className="w-3.5 h-3.5" />}
-                className="bg-emerald-600 hover:bg-emerald-700 border-emerald-500/50"
-              >
-                Restart Now
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {/* Download Progress */}
-        {installing && !readyToRestart && (
-          <div className="flex flex-col gap-2 pt-2">
-            <div className="flex items-center justify-between text-xs font-medium">
-              <span className="text-accent-purple animate-pulse">Downloading & Installing...</span>
-              <span className="text-text-muted">{progressPercent}%</span>
-            </div>
-            <div className="w-full h-2.5 bg-background border border-surface-border rounded-full overflow-hidden">
-              <div 
-                className="h-full bg-gradient-to-r from-accent-purple to-accent-blue rounded-full transition-all duration-300 shadow-md"
-                style={{ width: `${progressPercent}%` }}
-              />
-            </div>
-            <p className="text-[10px] text-text-muted text-center mt-1 leading-snug">
-              Please do not close or interrupt the installation. You'll be asked to restart when finished.
-            </p>
-          </div>
-        )}
-
-        {/* Error Actions */}
-        {error && !installing && !readyToRestart && (
-          <div className="flex items-center justify-end gap-3 pt-2">
-            <Button
-              variant="outline"
-              onClick={onSkip}
-            >
-              Close
-            </Button>
-            {onRetry && (
-              <Button
-                variant="primary"
-                onClick={onRetry}
-                leftIcon={<RotateCcw className="w-3.5 h-3.5" />}
-              >
-                Try Again
+                <X className='w-3.5 h-3.5' />
               </Button>
             )}
           </div>
-        )}
 
-        {/* Initial Actions (not installing, not ready, no error) */}
-        {!installing && !readyToRestart && !error && (
-          <div className="flex items-center justify-end gap-3 pt-2">
-            <Button
-              variant="outline"
-              onClick={onSkip}
-            >
-              Skip this Version
-            </Button>
-            <Button
-              variant="primary"
-              onClick={onConfirm}
-              leftIcon={<Download className="w-3.5 h-3.5" />}
-            >
-              Update Now
-            </Button>
-          </div>
-        )}
+          {/* Body Content */}
+          {error ? (
+            <div className='p-3 rounded-lg bg-danger/10 border border-danger/25 text-xs text-danger leading-relaxed'>
+              {error}
+            </div>
+          ) : readyToRestart ? (
+            <div className='p-3 rounded-lg bg-success/10 border border-success/25 text-xs text-text-secondary leading-relaxed'>
+              HyperDisk <span className='font-mono text-text-primary'>v{version}</span> is staged
+              and ready. Restart now to finish updating.
+            </div>
+          ) : installing ? (
+            <div className='p-3.5 rounded-lg bg-surface-subtle border border-surface-border space-y-2.5'>
+              <div className='flex items-center justify-between text-xs'>
+                <span className='text-text-secondary font-medium'>Progress</span>
+                <span className='font-mono text-text-primary font-semibold tabular-nums'>
+                  {clampedProgress}%
+                </span>
+              </div>
+              <div className='w-full h-1.5 bg-track rounded-full overflow-hidden'>
+                <div
+                  className='h-full bg-accent rounded-full transition-all duration-300'
+                  style={{ width: `${clampedProgress}%` }}
+                />
+              </div>
+              <p className='text-[11px] text-text-muted'>
+                Keep HyperDisk open until installation finishes.
+              </p>
+            </div>
+          ) : (
+            <div className='space-y-1.5'>
+              <p className='text-[11px] font-medium text-text-secondary uppercase tracking-wider'>
+                Release Notes
+              </p>
+              <div className='max-h-40 overflow-y-auto p-3 rounded-lg bg-surface-subtle border border-surface-border text-xs text-text-secondary leading-relaxed whitespace-pre-wrap select-text scrollbar-thin scrollbar-thumb-surface-border'>
+                {body || "Stability improvements, performance optimizations, and bug fixes."}
+              </div>
+            </div>
+          )}
 
+          {/* Footer Actions */}
+          {!installing && (
+            <div className='flex items-center justify-end gap-2 pt-3 border-t border-surface-border'>
+              {readyToRestart ? (
+                <>
+                  <Button variant='ghost' size='sm' onClick={onSkip} className='text-xs'>
+                    Later
+                  </Button>
+                  <Button
+                    variant='primary'
+                    size='sm'
+                    onClick={onRestart}
+                    leftIcon={<RotateCcw className='w-3.5 h-3.5' />}
+                    className='text-xs'
+                  >
+                    Restart Now
+                  </Button>
+                </>
+              ) : error ? (
+                <>
+                  <Button variant='ghost' size='sm' onClick={onSkip} className='text-xs'>
+                    Close
+                  </Button>
+                  {onRetry && (
+                    <Button
+                      variant='primary'
+                      size='sm'
+                      onClick={onRetry}
+                      leftIcon={<RotateCcw className='w-3.5 h-3.5' />}
+                      className='text-xs'
+                    >
+                      Retry
+                    </Button>
+                  )}
+                </>
+              ) : (
+                <>
+                  <Button variant='ghost' size='sm' onClick={onSkip} className='text-xs'>
+                    Skip Version
+                  </Button>
+                  {!canAutoInstall && onDownload ? (
+                    <Button
+                      variant='primary'
+                      size='sm'
+                      onClick={onDownload}
+                      leftIcon={<ExternalLink className='w-3.5 h-3.5' />}
+                      className='text-xs'
+                    >
+                      Download Release
+                    </Button>
+                  ) : (
+                    <Button
+                      variant='primary'
+                      size='sm'
+                      onClick={onConfirm}
+                      leftIcon={<Download className='w-3.5 h-3.5' />}
+                      className='text-xs'
+                    >
+                      Update Now
+                    </Button>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+        </div>
       </div>
-    </div>
-  );
-});
+    );
+  },
+);
+
+UpdateModal.displayName = "UpdateModal";

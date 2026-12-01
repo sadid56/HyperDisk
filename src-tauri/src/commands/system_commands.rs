@@ -23,7 +23,7 @@ pub fn apply_background_settings(
     settings: MonitorSettings,
 ) -> Result<(), String> {
     {
-        let mut monitor_settings = state.settings.lock().unwrap();
+        let mut monitor_settings = state.settings.lock().unwrap_or_else(|e| e.into_inner());
         *monitor_settings = settings.clone();
     }
 
