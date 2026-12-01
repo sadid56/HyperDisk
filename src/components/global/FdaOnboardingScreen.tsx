@@ -55,6 +55,9 @@ export const FdaOnboardingScreen: React.FC<FdaOnboardingScreenProps> = ({
               </span>
             </li>
           </ol>
+          <p className='text-[11px] text-text-muted pt-1 border-t border-surface-border/60'>
+            Already enabled for an earlier version? After updating, toggle HyperDisk OFF and back ON in Full Disk Access and launch it from <span className='font-mono text-text-secondary'>/Applications</span>.
+          </p>
         </div>
 
         <div className='flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2.5 pt-1'>

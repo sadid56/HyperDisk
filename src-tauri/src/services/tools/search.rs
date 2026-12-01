@@ -116,11 +116,16 @@ fn search_in_path_recursive(dir: &Path, q: &str, matches: &mut Vec<DirectoryEntr
             .to_string_lossy()
             .to_string();
 
-        if name.starts_with('.') || name == "Library" || name == "node_modules" || name == "target" {
+        let is_directory = ft.is_dir();
+        if name.starts_with('.')
+            || name == "Library"
+            || name == "node_modules"
+            || name == "target"
+            || (is_directory && crate::platform::should_skip_child_dir(dir, &name))
+        {
             continue;
         }
 
-        let is_directory = ft.is_dir();
         if name.to_lowercase().contains(q) {
             let size = if is_directory {
                 0

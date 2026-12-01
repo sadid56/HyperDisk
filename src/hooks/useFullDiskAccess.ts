@@ -1,10 +1,14 @@
 import { useCallback } from 'react';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { invoke } from '@tauri-apps/api/core';
+import { isMacPlatform } from '../utils/pathUtils';
 
 export function useFullDiskAccess() {
+  const isMac = isMacPlatform();
+
   const fdaQuery = useQuery({
     queryKey: ['full-disk-access'],
+    enabled: isMac,
     queryFn: async () => {
       try {
         return await invoke<boolean>('check_full_disk_access');
@@ -24,16 +28,18 @@ export function useFullDiskAccess() {
   });
 
   const checkFDA = useCallback(async () => {
+    if (!isMac) return true;
     const res = await fdaQuery.refetch();
-    return res.data ?? true;
-  }, [fdaQuery]);
+    return res.data ?? false;
+  }, [fdaQuery, isMac]);
 
   const requestFDA = useCallback(async () => {
     await requestMutation.mutateAsync();
   }, [requestMutation]);
 
   return {
-    hasFDA: fdaQuery.data ?? true,
+    hasFDA: isMac ? (fdaQuery.data ?? false) : true,
+    isChecking: isMac && fdaQuery.isPending,
     checkFDA,
     requestFDA,
     loading: requestMutation.isPending,

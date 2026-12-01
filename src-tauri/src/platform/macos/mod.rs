@@ -78,7 +78,7 @@ pub fn should_skip_size_check(path: &str) -> bool {
             return true;
         }
     }
-    false
+    !has_full_disk_access() && is_tcc_protected_folder(path)
 }
 
 pub fn is_tcc_protected_folder(path: &str) -> bool {
@@ -209,6 +209,24 @@ pub fn should_skip_child_dir(parent_dir: &Path, entry_name: &str) -> bool {
     if parent_dir == Path::new("/System") && entry_name == "Volumes" {
         return true;
     }
+
+    let is_photos_bundle =
+        entry_name.ends_with(".photoslibrary") || entry_name.ends_with(".photolibrary");
+    if is_photos_bundle && !has_full_disk_access() {
+        return true;
+    }
+
+    if matches!(
+        entry_name,
+        "Desktop" | "Documents" | "Downloads" | "Pictures" | "Movies" | "Music" | "Library" | ".Trash"
+    ) {
+        if let Some(home_path) = dirs::home_dir() {
+            if parent_dir == home_path && !has_full_disk_access() {
+                return true;
+            }
+        }
+    }
+
     false
 }
 
@@ -448,21 +466,28 @@ pub fn collect_installed_apps(_app: &tauri::AppHandle) -> Vec<crate::models::Ins
         ("Saved State", library.join("Saved Application State")),
     ];
 
-    let lib_entries: Vec<(&str, String, String, PathBuf)> = lib_roots
-        .iter()
-        .flat_map(|(kind, root)| {
-            let Ok(rd) = fs::read_dir(root) else {
-                return Vec::new();
-            };
-            rd.flatten()
-                .map(|entry| {
-                    let fname = entry.file_name().to_string_lossy().to_string();
-                    let lower = fname.to_lowercase();
-                    (*kind, fname, lower, entry.path())
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect();
+    let has_fda = has_full_disk_access();
+    let lib_entries: Vec<(&str, String, String, PathBuf)> = if has_fda {
+        lib_roots
+            .iter()
+            .flat_map(|(kind, root)| {
+                let Ok(rd) = fs::read_dir(root) else {
+                    return Vec::new();
+                };
+                rd.flatten()
+                    .map(|entry| {
+                        let fname = entry.file_name().to_string_lossy().to_string();
+                        let lower = fname.to_lowercase();
+                        (*kind, fname, lower, entry.path())
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    } else {
+        // Without Full Disk Access, reading ~/Library/Containers or Group Containers
+        // can trigger macOS "access data from other apps" TCC prompts.
+        Vec::new()
+    };
 
     // Only keep user-removable apps (never return SIP/system-protected apps),
     // while keeping system apps in `known_tokens` so their ~/Library data isn't flagged as orphan.

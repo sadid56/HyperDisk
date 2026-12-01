@@ -54,7 +54,8 @@ fn find_dev_bloat_recursive(
             continue;
         }
 
-        if name == "Library"
+        if crate::platform::should_skip_child_dir(dir, &name)
+            || name == "Library"
             || name == "Applications"
             || name == ".Trash"
             || name == ".git"
@@ -127,53 +128,55 @@ pub fn scan_dev_bloat(target_path: Option<&str>) -> Vec<DevBloatItem> {
     } else if let Some(home) = dirs::home_dir() {
         find_dev_bloat_recursive(&home, 0, &mut candidates);
 
-        if let Some(data_dir) = dirs::data_dir() {
-            collect_app_heavy_caches(&data_dir, 0, &mut candidates);
-        }
-        if let Some(local_dir) = dirs::data_local_dir() {
-            collect_app_heavy_caches(&local_dir, 0, &mut candidates);
-        }
-        if let Some(config_dir) = dirs::config_dir() {
-            collect_app_heavy_caches(&config_dir, 0, &mut candidates);
-        }
+        if crate::platform::has_full_disk_access() {
+            if let Some(data_dir) = dirs::data_dir() {
+                collect_app_heavy_caches(&data_dir, 0, &mut candidates);
+            }
+            if let Some(local_dir) = dirs::data_local_dir() {
+                collect_app_heavy_caches(&local_dir, 0, &mut candidates);
+            }
+            if let Some(config_dir) = dirs::config_dir() {
+                collect_app_heavy_caches(&config_dir, 0, &mut candidates);
+            }
 
-        // Cross-platform everyday creative & gaming heavy caches
-        let media_roots = [
-            ("Adobe", home.join("Documents/Adobe"), "Media Cache"),
-            ("CapCut", home.join("Movies/CapCut/User Data/Cache"), "Media Cache"),
-            ("Final Cut", home.join("Movies"), "Media Cache"),
-            ("Steam", home.join(".local/share/Steam/steamapps/shadercache"), "App Cache"),
-            ("Steam", home.join("Library/Application Support/Steam/steamapps/shadercache"), "App Cache"),
-        ];
-        for (label, root, kind) in media_roots {
-            if root.exists() && root.is_dir() {
-                if kind == "App Cache" {
-                    candidates.push((
-                        "Shader Cache".to_string(),
-                        label.to_string(),
-                        root,
-                        kind.to_string(),
-                    ));
-                } else {
-                    collect_app_heavy_caches(&root, 0, &mut candidates);
+            // Cross-platform everyday creative & gaming heavy caches
+            let media_roots = [
+                ("Adobe", home.join("Documents/Adobe"), "Media Cache"),
+                ("CapCut", home.join("Movies/CapCut/User Data/Cache"), "Media Cache"),
+                ("Final Cut", home.join("Movies"), "Media Cache"),
+                ("Steam", home.join(".local/share/Steam/steamapps/shadercache"), "App Cache"),
+                ("Steam", home.join("Library/Application Support/Steam/steamapps/shadercache"), "App Cache"),
+            ];
+            for (label, root, kind) in media_roots {
+                if root.exists() && root.is_dir() {
+                    if kind == "App Cache" {
+                        candidates.push((
+                            "Shader Cache".to_string(),
+                            label.to_string(),
+                            root,
+                            kind.to_string(),
+                        ));
+                    } else {
+                        collect_app_heavy_caches(&root, 0, &mut candidates);
+                    }
                 }
             }
-        }
 
-        let derived = home.join("Library/Developer/Xcode/DerivedData");
-        if derived.exists() && derived.is_dir() {
-            if let Ok(entries) = fs::read_dir(&derived) {
-                for entry in entries.flatten() {
-                    let p = entry.path();
-                    if p.is_dir() {
-                        let fname = entry.file_name().to_string_lossy().to_string();
-                        if !fname.starts_with('.') && fname != "ModuleCache.noindex" {
-                            candidates.push((
-                                fname,
-                                "Xcode DerivedData".to_string(),
-                                p,
-                                "Build & Deps".to_string(),
-                            ));
+            let derived = home.join("Library/Developer/Xcode/DerivedData");
+            if derived.exists() && derived.is_dir() {
+                if let Ok(entries) = fs::read_dir(&derived) {
+                    for entry in entries.flatten() {
+                        let p = entry.path();
+                        if p.is_dir() {
+                            let fname = entry.file_name().to_string_lossy().to_string();
+                            if !fname.starts_with('.') && fname != "ModuleCache.noindex" {
+                                candidates.push((
+                                    fname,
+                                    "Xcode DerivedData".to_string(),
+                                    p,
+                                    "Build & Deps".to_string(),
+                                ));
+                            }
                         }
                     }
                 }

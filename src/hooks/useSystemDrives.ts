@@ -3,16 +3,26 @@ import { useQuery, useQueries, useQueryClient } from '@tanstack/react-query';
 import { invoke } from '@tauri-apps/api/core';
 import { SystemDrive, UserFolder } from '../types';
 
-export function useSystemDrives() {
+interface UseSystemDrivesOptions {
+  enabled?: boolean;
+  allowProtectedSizes?: boolean;
+}
+
+export function useSystemDrives({
+  enabled = true,
+  allowProtectedSizes = true,
+}: UseSystemDrivesOptions = {}) {
   const queryClient = useQueryClient();
 
   const drivesQuery = useQuery({
     queryKey: ['system-drives'],
+    enabled,
     queryFn: () => invoke<SystemDrive[]>('fetch_system_drives'),
   });
 
   const foldersQuery = useQuery({
     queryKey: ['user-folders'],
+    enabled,
     queryFn: () => invoke<UserFolder[]>('fetch_user_folders'),
   });
 
@@ -21,6 +31,7 @@ export function useSystemDrives() {
   const sizeQueries = useQueries({
     queries: rawFolders.map((folder) => ({
       queryKey: ['folder-size', folder.path],
+      enabled: enabled && (allowProtectedSizes || folder.path === '/Applications'),
       queryFn: () => invoke<number>('fetch_folder_size', { path: folder.path }),
       staleTime: 5 * 60_000,
     })),

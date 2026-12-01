@@ -53,7 +53,19 @@ export const App: React.FC = () => {
   const [scanOrigin, setScanOrigin] = useState<string>("/");
 
   const rootPath = flatNodes[0]?.path;
-  const { drives, folders, loading: drivesLoading, refetch: refetchDrives } = useSystemDrives();
+  const { checkFDA, requestFDA, hasFDA, isChecking: isCheckingFDA } = useFullDiskAccess();
+  const { addScanPath } = useScanHistory();
+  const [fdaSetupSkipped, setFdaSetupSkipped] = useState<boolean>(() => {
+    return localStorage.getItem("hyperdisk_fda_dismissed") === "true";
+  });
+
+  const isMac = isMacPlatform();
+  const showingFdaGate = isMac && !isCheckingFDA && !hasFDA && !fdaSetupSkipped;
+
+  const { drives, folders, loading: drivesLoading, refetch: refetchDrives } = useSystemDrives({
+    enabled: !isMac || (!isCheckingFDA && !showingFdaGate),
+    allowProtectedSizes: !isMac || hasFDA,
+  });
   const {
     largeFiles,
     cleanupSuggestions,
@@ -69,20 +81,6 @@ export const App: React.FC = () => {
     refetchCleanup,
     toolError,
   } = useToolsData(location.pathname);
-  const { checkFDA, requestFDA, hasFDA } = useFullDiskAccess();
-  const { addScanPath } = useScanHistory();
-  const [fdaSetupSkipped, setFdaSetupSkipped] = useState<boolean>(() => {
-    return localStorage.getItem("hyperdisk_fda_dismissed") === "true";
-  });
-
-  useEffect(() => {
-    if (!isMacPlatform()) return;
-
-    const checkStartupFDA = async () => {
-      await checkFDA();
-    };
-    checkStartupFDA();
-  }, [checkFDA]);
 
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; node: FileNode } | null>(null);
   const [pendingDeleteNode, setPendingDeleteNode] = useState<ReturnType<typeof prepareRemoval>>(null);
@@ -273,9 +271,12 @@ export const App: React.FC = () => {
   }, []);
 
   const hasScanData = flatNodes.length > 0;
-  const isMac = isMacPlatform();
 
-  if (isMac && !hasFDA && !fdaSetupSkipped) {
+  if (isMac && isCheckingFDA) {
+    return <div className='h-screen w-screen bg-background select-none' />;
+  }
+
+  if (showingFdaGate) {
     return (
       <FdaOnboardingScreen
         onCheckStatus={checkFDA}

@@ -250,6 +250,7 @@ pub(super) fn collect_files_in_dir(
                     || name == "Library"
                     || name == "node_modules"
                     || name.ends_with(".app")
+                    || crate::platform::should_skip_child_dir(path, name)
                 {
                     continue;
                 }
