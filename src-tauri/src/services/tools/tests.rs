@@ -56,7 +56,13 @@ fn safe_remove_path_unlinks_symlink_without_deleting_target() {
     #[cfg(unix)]
     std::os::unix::fs::symlink(&target_dir, &link_path).unwrap();
     #[cfg(windows)]
-    std::os::windows::fs::symlink_dir(&target_dir, &link_path).unwrap();
+    if let Err(err) = std::os::windows::fs::symlink_dir(&target_dir, &link_path) {
+        // Windows blocks symlink creation without Developer Mode or elevation (ERROR_PRIVILEGE_NOT_HELD).
+        if err.raw_os_error() == Some(1314) {
+            return;
+        }
+        panic!("failed to create symlink_dir: {}", err);
+    }
 
     let freed = safe_remove_path(&link_path).unwrap();
     assert_eq!(freed, 0);

@@ -23,7 +23,67 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  qa-test:
+    name: "QA Check (${{ matrix.platform }})"
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: 30
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: "ubuntu-22.04"
+            target: "x86_64-unknown-linux-gnu"
+          - platform: "windows-latest"
+            target: "x86_64-pc-windows-msvc"
+          - platform: "macos-latest"
+            target: "aarch64-apple-darwin"
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+          components: clippy
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install Linux Build Dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev libsoup-3.0-dev
+
+      - name: Install Node Dependencies
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Type-check and build frontend (creates dist/ for Tauri context)
+        run: pnpm build
+
+      - name: Lint Rust backend
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets
+
+      - name: Run native Rust tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
   prepare-release:
+    needs: qa-test
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -40,6 +100,8 @@ jobs:
       - name: Resolve or create release tag
         id: resolve
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if [ "${{ github.ref_type }}" = "tag" ]; then
             TAG="${{ github.ref_name }}"
@@ -51,29 +113,36 @@ jobs:
             exit 0
           fi
 
+          COMMIT_MSG="$(git log -1 --pretty=%B)"
+          if [ "${{ github.event_name }}" = "push" ] && echo "$COMMIT_MSG" | grep -qiE '\[skip release\]'; then
+            echo "Skipping release due to [skip release] in commit message."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Collect already-published (non-draft) GitHub release tags so failed/unpublished tags can be cleanly reused.
+          PUBLISHED_TAGS="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --jq '.[] | select(.draft == false) | .tag_name' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true)"
+
           if [ "${{ github.event_name }}" = "push" ]; then
-            COMMIT_MSG="$(git log -1 --pretty=%B)"
-
-            if echo "$COMMIT_MSG" | grep -qiE '\[skip release\]'; then
-              echo "Skipping release due to [skip release] in commit message."
-              echo "should_release=false" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-
-            EXISTING_TAGS="$(git tag --points-at HEAD --list 'v*')"
-            if [ -n "$EXISTING_TAGS" ]; then
-              echo "HEAD already has release tag(s): $EXISTING_TAGS. Skipping auto-tag to prevent duplicate release."
-              echo "should_release=false" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
+            HEAD_TAGS="$(git tag --points-at HEAD --list 'v*')"
+            for t in $HEAD_TAGS; do
+              if echo "$PUBLISHED_TAGS" | grep -qxF "$t"; then
+                echo "HEAD already has published release tag: $t. Skipping duplicate release."
+                echo "should_release=false" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            done
           fi
 
-          LATEST_TAG="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)"
-          if [ -z "$LATEST_TAG" ]; then
-            LATEST_TAG="v0.0.0"
+          LATEST_PUBLISHED="$(echo "$PUBLISHED_TAGS" | sort -V | tail -n 1)"
+          if [ -z "$LATEST_PUBLISHED" ]; then
+            LATEST_PUBLISHED="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)"
+          fi
+          if [ -z "$LATEST_PUBLISHED" ]; then
+            LATEST_PUBLISHED="v0.0.0"
           fi
 
-          BASE_VERSION="${LATEST_TAG#v}"
+          BASE_VERSION="${LATEST_PUBLISHED#v}"
           IFS='.' read -r MAJOR MINOR PATCH <<< "$BASE_VERSION"
           MAJOR="${MAJOR:-0}"
           MINOR="${MINOR:-0}"
@@ -82,7 +151,6 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             BUMP="${{ inputs.bump || 'patch' }}"
           else
-            COMMIT_MSG="$(git log -1 --pretty=%B)"
             if echo "$COMMIT_MSG" | grep -qiE '\[major\]|BREAKING CHANGE'; then
               BUMP="major"
             elif echo "$COMMIT_MSG" | grep -qiE '\[minor\]'; then
@@ -112,17 +180,18 @@ jobs:
 
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git tag -a "$NEXT_TAG" -m "Release $NEXT_TAG"
-          git push origin "$NEXT_TAG"
+          git tag -fa "$NEXT_TAG" -m "Release $NEXT_TAG"
+          git push origin "refs/tags/$NEXT_TAG" --force
 
-          echo "Created and pushed release tag: $NEXT_TAG"
+          echo "Created/updated release tag: $NEXT_TAG (from latest published: $LATEST_PUBLISHED)"
           echo "tag=$NEXT_TAG" >> "$GITHUB_OUTPUT"
           echo "version=$NEXT_VERSION" >> "$GITHUB_OUTPUT"
           echo "should_release=true" >> "$GITHUB_OUTPUT"
 
   publish-tauri:
-    needs: prepare-release
+    needs: [qa-test, prepare-release]
     if: needs.prepare-release.outputs.should_release == 'true'
+    timeout-minutes: 45
     permissions:
       contents: write
 
@@ -211,6 +280,11 @@ jobs:
         if: matrix.platform == 'macos-latest'
         run: rustup target add x86_64-apple-darwin
 
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
       - name: Install Linux Build Dependencies
         if: matrix.platform == 'ubuntu-22.04'
         run: |
@@ -219,11 +293,6 @@ jobs:
 
       - name: Install Node Dependencies
         run: pnpm install --no-frozen-lockfile
-
-      - name: Test frontend and native scanner
-        run: |
-          pnpm check
-          cargo test --manifest-path src-tauri/Cargo.toml
 
       - name: Build & Publish Release Artifacts
         uses: tauri-apps/tauri-action@v0
