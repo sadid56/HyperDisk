@@ -36,8 +36,6 @@ jobs:
             target: "x86_64-unknown-linux-gnu"
           - platform: "windows-latest"
             target: "x86_64-pc-windows-msvc"
-          - platform: "macos-latest"
-            target: "aarch64-apple-darwin"
 
     steps:
       - name: Checkout source
@@ -210,9 +208,10 @@ jobs:
             target: "x86_64-pc-windows-msvc"
 
           # macOS Universal - Apple Silicon & Intel (.dmg, .app.tar.gz)
-          - platform: "macos-latest"
+          # Uses macos-15-intel to avoid GitHub Actions arm64 queue starvation while building Universal (x64 + arm64).
+          - platform: "macos-15-intel"
             args: "--target universal-apple-darwin"
-            target: "aarch64-apple-darwin"
+            target: "x86_64-apple-darwin"
 
     runs-on: ${{ matrix.platform }}
 
@@ -275,10 +274,11 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+          components: clippy
 
-      - name: Add macOS x86_64 Target for Universal Build
-        if: matrix.platform == 'macos-latest'
-        run: rustup target add x86_64-apple-darwin
+      - name: Add macOS aarch64 Target for Universal Build
+        if: matrix.platform == 'macos-15-intel'
+        run: rustup target add aarch64-apple-darwin
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
@@ -293,6 +293,13 @@ jobs:
 
       - name: Install Node Dependencies
         run: pnpm install --no-frozen-lockfile
+
+      - name: Run macOS QA check before publish
+        if: matrix.platform == 'macos-15-intel'
+        run: |
+          pnpm build
+          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets
+          cargo test --manifest-path src-tauri/Cargo.toml
 
       - name: Build & Publish Release Artifacts
         uses: tauri-apps/tauri-action@v0
