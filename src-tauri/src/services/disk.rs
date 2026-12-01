@@ -61,7 +61,31 @@ fn is_sensitive_mount_point(path: &str) -> bool {
 
 fn is_pseudo_filesystem(file_system: &str) -> bool {
     let normalized = file_system.trim().to_lowercase();
-    PSEUDO_FILESYSTEMS.iter().any(|fs| normalized == *fs)
+    if PSEUDO_FILESYSTEMS.iter().any(|fs| normalized == *fs) {
+        return true;
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(contents) = fs::read_to_string("/proc/filesystems") {
+            for line in contents.lines() {
+                let mut parts = line.split_whitespace();
+                if let (Some(tag), Some(fs_name)) = (parts.next(), parts.next()) {
+                    if tag == "nodev"
+                        && fs_name.eq_ignore_ascii_case(&normalized)
+                        && !matches!(
+                            normalized.as_str(),
+                            "btrfs" | "zfs" | "fuse" | "fuseblk" | "nfs" | "nfs4" | "cifs" | "smb3" | "sshfs" | "9p"
+                        )
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+
+    false
 }
 
 fn is_external_mount(path: &str) -> bool {
@@ -232,6 +256,31 @@ pub fn get_system_drives() -> Vec<SystemDrive> {
     }
 
     crate::platform::collect_extra_removable_drives(&mut drives);
+
+    // Deduplicate mounts backed by the exact same block device & filesystem
+    // (e.g. Btrfs subvolumes like `/` and `/home` on `/dev/nvme0n1p2`, or bind mounts).
+    // Sort so the primary mount (`/` or shortest mount path) comes first before deduping.
+    drives.sort_by(|a, b| {
+        a.is_removable
+            .cmp(&b.is_removable)
+            .then_with(|| b.is_system.cmp(&a.is_system))
+            .then_with(|| a.mount_point.len().cmp(&b.mount_point.len()))
+            .then_with(|| a.mount_point.cmp(&b.mount_point))
+    });
+
+    let mut seen_backing_devs: std::collections::HashSet<(String, String, u64)> =
+        std::collections::HashSet::new();
+    drives.retain(|d| {
+        if d.name.starts_with("/dev/") && d.total_space > 0 {
+            let key = (
+                d.name.clone(),
+                d.file_system.to_lowercase(),
+                d.total_space,
+            );
+            return seen_backing_devs.insert(key);
+        }
+        true
+    });
 
     drives.sort_by(|a, b| {
         a.is_removable

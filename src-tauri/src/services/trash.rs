@@ -31,6 +31,8 @@ const PROTECTED_SYSTEM_PATHS: &[&str] = &[
 // Immutable OS directories where deleting any child/descendant can break system integrity.
 // Note: Do NOT include "/var", "/private", or "/tmp" here because user/app temp dirs
 // (such as macOS /var/folders/... and std::env::temp_dir()) reside under them.
+// Note: Do NOT include "C:\\Program Files" or "C:\\Program Files (x86)" here—only the
+// root folders themselves (in PROTECTED_SYSTEM_PATHS) are immutable, not individual app subfolders.
 const PROTECTED_SYSTEM_PREFIXES: &[&str] = &[
     "/System",
     "/bin",
@@ -44,8 +46,6 @@ const PROTECTED_SYSTEM_PREFIXES: &[&str] = &[
     "/etc",
     "/boot",
     "C:\\Windows",
-    "C:\\Program Files",
-    "C:\\Program Files (x86)",
     "C:\\System Volume Information",
 ];
 
@@ -110,6 +110,12 @@ fn matches_protected_prefix(target: &str, prefix_raw: &str) -> bool {
 pub fn is_protected_system_path(target_path: &str) -> bool {
     let target = normalize_path(target_path);
     if target.is_empty() {
+        return true;
+    }
+
+    // Protect any Windows drive root (e.g. "c:", "d:", "e:")
+    let bytes = target.as_bytes();
+    if bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
         return true;
     }
 

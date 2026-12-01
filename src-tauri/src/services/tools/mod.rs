@@ -190,14 +190,24 @@ pub(super) fn collect_scanned_files(
             Vec::new()
         }
     } else if crate::services::disk::has_full_disk_access() {
+        let home = app.path().home_dir().ok().or_else(dirs::home_dir);
+        let mut seen = std::collections::HashSet::new();
         vec![
             app.path().download_dir(),
             app.path().document_dir(),
             app.path().desktop_dir(),
+            app.path().video_dir(),
+            app.path().picture_dir(),
+            app.path().audio_dir(),
         ]
         .into_iter()
         .flatten()
-        .filter(|p| p.exists() && p.is_dir())
+        .filter(|p| {
+            p.exists()
+                && p.is_dir()
+                && home.as_ref().is_none_or(|h| p != h)
+                && seen.insert(p.clone())
+        })
         .collect()
     } else {
         Vec::new()

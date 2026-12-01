@@ -3,6 +3,8 @@ import { check, Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { getVersion } from "@tauri-apps/api/app";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { showToast } from "../providers/ToastProvider";
 
 const GITHUB_RELEASES_LATEST_API = "https://api.github.com/repos/sadid56/HyperDisk/releases/latest";
@@ -14,6 +16,79 @@ export interface UpdateInfo {
   body?: string;
   releaseUrl?: string;
   canAutoInstall: boolean;
+  directDownloadUrl?: string;
+  assetName?: string;
+}
+
+interface GitHubAsset {
+  name: string;
+  browser_download_url: string;
+  size?: number;
+}
+
+function detectPlatformFamily(): "windows" | "macos" | "linux" {
+  const ua = `${navigator.userAgent} ${navigator.platform}`.toLowerCase();
+  if (ua.includes("win")) return "windows";
+  if (ua.includes("mac")) return "macos";
+  return "linux";
+}
+
+function detectIsArm64(): boolean {
+  const ua = `${navigator.userAgent} ${navigator.platform}`.toLowerCase();
+  return ua.includes("arm64") || ua.includes("aarch64");
+}
+
+function pickPlatformReleaseAsset(assets: GitHubAsset[] | undefined): GitHubAsset | null {
+  if (!Array.isArray(assets) || assets.length === 0) return null;
+  const os = detectPlatformFamily();
+  const isArm64 = detectIsArm64();
+
+  const scoreAsset = (name: string): number => {
+    const lower = name.toLowerCase();
+    if (lower.endsWith(".sig") || lower.endsWith(".json") || lower.endsWith(".sha256")) {
+      return -1;
+    }
+
+    let archBonus = 0;
+    const mentionsArm = lower.includes("arm64") || lower.includes("aarch64");
+    const mentionsX64 = lower.includes("x64") || lower.includes("x86_64") || lower.includes("amd64");
+    if (isArm64) {
+      if (mentionsArm) archBonus = 20;
+      else if (mentionsX64) archBonus = -10;
+    } else {
+      if (mentionsX64) archBonus = 20;
+      else if (mentionsArm) archBonus = -10;
+    }
+
+    if (os === "windows") {
+      if (lower.endsWith(".exe")) return 100 + archBonus;
+      if (lower.endsWith(".msi")) return 80 + archBonus;
+      return -1;
+    }
+
+    if (os === "macos") {
+      if (lower.endsWith(".app.tar.gz") || lower.endsWith(".tar.gz")) return 100 + archBonus;
+      if (lower.endsWith(".dmg")) return 90 + archBonus;
+      return -1;
+    }
+
+    // Linux: prefer portable AppImage first (works across Arch/Ubuntu/Fedora/etc.), then deb/rpm
+    if (lower.endsWith(".appimage")) return 100 + archBonus;
+    if (lower.endsWith(".deb")) return 80 + archBonus;
+    if (lower.endsWith(".rpm")) return 75 + archBonus;
+    return -1;
+  };
+
+  let best: GitHubAsset | null = null;
+  let bestScore = 0;
+  for (const asset of assets) {
+    const score = scoreAsset(asset.name || "");
+    if (score > bestScore && asset.browser_download_url) {
+      bestScore = score;
+      best = asset;
+    }
+  }
+  return best;
 }
 
 import tauriConfig from "../../src-tauri/tauri.conf.json";
@@ -44,8 +119,9 @@ export function useAutoUpdater() {
   const [error, setError] = useState<string | null>(null);
   const [readyToRestart, setReadyToRestart] = useState(false);
 
-  // Keep a reference to the Tauri Update object
+  // Keep a reference to the Tauri Update object or downloaded direct installer path
   const updateRef = useRef<Update | null>(null);
+  const downloadedInstallerPathRef = useRef<string | null>(null);
 
   const checkForUpdates = useCallback(async (isManual = false) => {
     setChecking(true);
@@ -119,14 +195,18 @@ export function useAutoUpdater() {
           console.warn("Signed updater manifest unavailable, falling back to release link:", e);
         }
 
-        // Fallback: newer release exists on GitHub, but signed latest.json is unavailable
+        // Fallback: newer release exists on GitHub, pick direct platform installer asset for in-app download
         updateRef.current = null;
+        downloadedInstallerPathRef.current = null;
+        const matchedAsset = pickPlatformReleaseAsset(gitHubReleaseData?.assets);
         setUpdateInfo({
           version: gitHubLatestVersion,
           date: gitHubReleaseData?.published_at,
           body: gitHubReleaseData?.body || "A new release is available on GitHub.",
           releaseUrl: gitHubReleaseData?.html_url || GITHUB_RELEASES_LATEST_URL,
-          canAutoInstall: false,
+          canAutoInstall: Boolean(matchedAsset),
+          directDownloadUrl: matchedAsset?.browser_download_url,
+          assetName: matchedAsset?.name,
         });
         setUpdateAvailable(true);
         const skippedVersion = localStorage.getItem("hyperdisk_skipped_version");
@@ -198,9 +278,23 @@ export function useAutoUpdater() {
   }, [updateInfo]);
 
   const startUpdate = useCallback(async () => {
-    if (!updateRef.current) {
+    const recordHistory = (ver: string) => {
+      const historyJson = localStorage.getItem("hyperdisk_update_history") || "[]";
+      try {
+        const history = JSON.parse(historyJson);
+        history.push({
+          version: normalizeVersion(ver),
+          installedAt: new Date().toISOString(),
+        });
+        localStorage.setItem("hyperdisk_update_history", JSON.stringify(history));
+      } catch {
+        // Ignore history recording failures
+      }
+    };
+
+    if (!updateRef.current && !updateInfo?.directDownloadUrl) {
       setError(
-        "This release does not include a signed auto-update package. Please download the latest installer directly from GitHub."
+        "No compatible installer asset was found for this platform in the release."
       );
       return;
     }
@@ -209,55 +303,81 @@ export function useAutoUpdater() {
     setProgressPercent(0);
     setError(null);
     setReadyToRestart(false);
+    downloadedInstallerPathRef.current = null;
 
+    if (updateRef.current) {
+      try {
+        let downloaded = 0;
+        let total = 0;
+
+        await updateRef.current.downloadAndInstall((event) => {
+          switch (event.event) {
+            case "Started":
+              total = event.data.contentLength || 0;
+              break;
+            case "Progress":
+              downloaded += event.data.chunkLength;
+              if (total > 0) {
+                const percent = Math.round((downloaded / total) * 100);
+                setProgressPercent(percent);
+              }
+              break;
+            case "Finished":
+              setProgressPercent(100);
+              recordHistory(updateRef.current?.version || updateInfo?.version || "");
+              setInstalling(false);
+              setReadyToRestart(true);
+              break;
+          }
+        });
+      } catch (err: any) {
+        console.error("Download/install failed:", err);
+        setError(err?.toString() || "Failed to download and install update");
+        setInstalling(false);
+        setReadyToRestart(false);
+        showToast({
+          message: "Installation Failed",
+          description: err?.toString() || "Failed to apply update.",
+          type: "error",
+        });
+      }
+      return;
+    }
+
+    // Direct in-app download with real progress events
+    let unlisten: (() => void) | null = null;
     try {
-      let downloaded = 0;
-      let total = 0;
-
-      await updateRef.current.downloadAndInstall((event) => {
-        switch (event.event) {
-          case "Started":
-            total = event.data.contentLength || 0;
-            break;
-          case "Progress":
-            downloaded += event.data.chunkLength;
-            if (total > 0) {
-              const percent = Math.round((downloaded / total) * 100);
-              setProgressPercent(percent);
-            }
-            break;
-          case "Finished":
-            setProgressPercent(100);
-
-            const historyJson = localStorage.getItem("hyperdisk_update_history") || "[]";
-            try {
-              const history = JSON.parse(historyJson);
-              history.push({
-                version: normalizeVersion(updateRef.current?.version || ""),
-                installedAt: new Date().toISOString(),
-              });
-              localStorage.setItem("hyperdisk_update_history", JSON.stringify(history));
-            } catch {
-              // Ignore history recording failures
-            }
-
-            setInstalling(false);
-            setReadyToRestart(true);
-            break;
+      unlisten = await listen<{ downloaded: number; total: number; percent: number }>(
+        "update-download-progress",
+        (event) => {
+          setProgressPercent(event.payload.percent);
         }
+      );
+
+      const savedPath = await invoke<string>("download_release_update", {
+        url: updateInfo!.directDownloadUrl,
+        fileName: updateInfo!.assetName || `HyperDisk-v${updateInfo!.version}`,
       });
+
+      downloadedInstallerPathRef.current = savedPath;
+      setProgressPercent(100);
+      recordHistory(updateInfo?.version || "");
+      setInstalling(false);
+      setReadyToRestart(true);
     } catch (err: any) {
-      console.error("Download/install failed:", err);
-      setError(err?.toString() || "Failed to download and install update");
+      console.error("Direct update download failed:", err);
+      setError(err?.toString() || "Failed to download update package");
       setInstalling(false);
       setReadyToRestart(false);
       showToast({
-        message: "Installation Failed",
-        description: err?.toString() || "Failed to apply update.",
+        message: "Download Failed",
+        description: err?.toString() || "Failed to download update package.",
         type: "error",
       });
+    } finally {
+      if (unlisten) unlisten();
     }
-  }, []);
+  }, [updateInfo]);
 
   const performRestart = useCallback(async () => {
     showToast({
@@ -267,9 +387,23 @@ export function useAutoUpdater() {
       duration: 2000,
     });
 
+    const installerPath = downloadedInstallerPathRef.current;
     setTimeout(async () => {
-      await relaunch();
-    }, 1000);
+      try {
+        if (installerPath) {
+          await invoke("apply_downloaded_update_and_restart", { installerPath });
+        } else {
+          await relaunch();
+        }
+      } catch (err: any) {
+        console.error("Failed to apply update and restart:", err);
+        showToast({
+          message: "Restart Failed",
+          description: err?.toString() || "Could not launch the updated version.",
+          type: "error",
+        });
+      }
+    }, 800);
   }, []);
 
   const skipUpdate = useCallback(() => {

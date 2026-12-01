@@ -383,11 +383,12 @@ fn collect_app_bundles(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
 }
 
 fn measure_path_physical(path: &Path) -> u64 {
-    if let Ok(meta) = fs::symlink_metadata(path) {
+    let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    if let Ok(meta) = fs::symlink_metadata(&target) {
         if meta.is_dir() {
-            crate::services::disk::get_dir_size_parallel(path)
+            crate::services::disk::get_dir_size_parallel(&target)
         } else {
-            crate::services::scanner::file_physical_size(path, &meta)
+            crate::services::scanner::file_physical_size(&target, &meta)
         }
     } else {
         0
@@ -489,9 +490,10 @@ pub fn collect_installed_apps(_app: &tauri::AppHandle) -> Vec<crate::models::Ins
         Vec::new()
     };
 
-    // Only keep user-removable apps (never return SIP/system-protected apps),
-    // while keeping system apps in `known_tokens` so their ~/Library data isn't flagged as orphan.
-    let mut apps_with_ids: Vec<(String, PathBuf, String)> = bundle_paths
+    // Keep user-installed apps (including root-owned .pkg apps in /Applications,
+    // marked with `can_uninstall = false`), while excluding SIP-protected /System apps
+    // and keeping them in `known_tokens` so their ~/Library data isn't flagged as orphan.
+    let mut apps_with_ids: Vec<(String, PathBuf, String, bool)> = bundle_paths
         .into_par_iter()
         .filter_map(|app_path| {
             let name = app_path
@@ -503,15 +505,15 @@ pub fn collect_installed_apps(_app: &tauri::AppHandle) -> Vec<crate::models::Ins
                 return None;
             }
             let (can_uninstall, is_system_app) = can_user_uninstall_app(&app_path);
-            if !can_uninstall || is_system_app {
+            if is_system_app {
                 return None;
             }
             let bundle_id = read_bundle_id(&app_path);
-            Some((name, app_path, bundle_id))
+            Some((name, app_path, bundle_id, can_uninstall))
         })
         .collect();
 
-    for (_, _, bid) in &apps_with_ids {
+    for (_, _, bid, _) in &apps_with_ids {
         if !bid.is_empty() {
             let bid_lower = bid.to_lowercase();
             known_tokens.insert(bid_lower.clone());
@@ -531,12 +533,13 @@ pub fn collect_installed_apps(_app: &tauri::AppHandle) -> Vec<crate::models::Ins
         name: String,
         app_path: PathBuf,
         bundle_id: String,
+        can_uninstall: bool,
         matched: Vec<(&'a str, PathBuf)>,
     }
 
     // First match leftovers sequentially (fast string matching), then size in parallel
     let mut app_candidates: Vec<AppCandidate<'_>> = Vec::new();
-    for (name, app_path, bundle_id) in apps_with_ids.drain(..) {
+    for (name, app_path, bundle_id, can_uninstall) in apps_with_ids.drain(..) {
         let name_lower = name.to_lowercase();
         let name_compact = name_lower.replace(' ', "");
         let bid_lower = bundle_id.to_lowercase();
@@ -565,6 +568,7 @@ pub fn collect_installed_apps(_app: &tauri::AppHandle) -> Vec<crate::models::Ins
             name,
             app_path,
             bundle_id,
+            can_uninstall,
             matched,
         });
     }
@@ -613,7 +617,7 @@ pub fn collect_installed_apps(_app: &tauri::AppHandle) -> Vec<crate::models::Ins
                 leftovers,
                 leftover_size,
                 is_orphan: false,
-                can_uninstall: true,
+                can_uninstall: cand.can_uninstall,
                 is_system_app: false,
                 safety: safety.to_string(),
                 safety_reason,

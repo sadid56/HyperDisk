@@ -319,13 +319,11 @@ pub fn send_notification(summary: &str, body: &str) {
 }
 
 pub fn configure_tray_icon(
-    mut tray_builder: tauri::tray::TrayIconBuilder<tauri::Wry>,
-    app: &tauri::App,
+    tray_builder: tauri::tray::TrayIconBuilder<tauri::Wry>,
+    _app: &tauri::App,
 ) -> tauri::tray::TrayIconBuilder<tauri::Wry> {
-    if let Some(icon) = app.default_window_icon() {
-        tray_builder = tray_builder.icon(icon.clone());
-    }
-    tray_builder
+    let tray_icon = tauri::include_image!("icons/tray-icon.png");
+    tray_builder.icon(tray_icon)
 }
 
 fn is_dir_writable_by_user(dir: &Path) -> bool {
@@ -351,6 +349,195 @@ fn is_dir_writable_by_user(dir: &Path) -> bool {
     }
 }
 
+fn collect_registry_installed_apps() -> Vec<(String, PathBuf, Option<u64>)> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let keys = [
+        r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+        r"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+        r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+    ];
+
+    let mut results = Vec::new();
+    for root_key in keys {
+        let Ok(output) = std::process::Command::new("reg")
+            .args(["query", root_key, "/s"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        else {
+            continue;
+        };
+        if !output.status.success() {
+            continue;
+        }
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let mut display_name: Option<String> = None;
+        let mut install_location: Option<String> = None;
+        let mut estimated_kb: Option<u64> = None;
+        let mut is_system_component = false;
+
+        let flush = |name_opt: &mut Option<String>,
+                     loc_opt: &mut Option<String>,
+                     est_opt: &mut Option<u64>,
+                     sys_comp: &mut bool,
+                     out: &mut Vec<(String, PathBuf, Option<u64>)>| {
+            if !*sys_comp {
+                if let (Some(name), Some(loc)) = (name_opt.take(), loc_opt.take()) {
+                    let trimmed_loc = loc.trim().trim_matches('"');
+                    if !trimmed_loc.is_empty() {
+                        let pb = PathBuf::from(trimmed_loc);
+                        if pb.is_dir() && !crate::services::trash::is_protected_system_path(trimmed_loc) {
+                            out.push((name, pb, est_opt.map(|kb| kb.saturating_mul(1024))));
+                        }
+                    }
+                }
+            }
+            *name_opt = None;
+            *loc_opt = None;
+            *est_opt = None;
+            *sys_comp = false;
+        };
+
+        for line in stdout.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if trimmed.starts_with("HKEY_") {
+                flush(
+                    &mut display_name,
+                    &mut install_location,
+                    &mut estimated_kb,
+                    &mut is_system_component,
+                    &mut results,
+                );
+                continue;
+            }
+            let parts: Vec<&str> = trimmed.splitn(3, "    ").collect();
+            if parts.len() < 3 {
+                continue;
+            }
+            let val_name = parts[0].trim();
+            let val_data = parts[2].trim();
+            match val_name {
+                "DisplayName" if !val_data.is_empty() => {
+                    display_name = Some(val_data.to_string());
+                }
+                "InstallLocation" if !val_data.is_empty() => {
+                    install_location = Some(val_data.to_string());
+                }
+                "EstimatedSize" => {
+                    if let Some(hex) = val_data.strip_prefix("0x") {
+                        estimated_kb = u64::from_str_radix(hex, 16).ok();
+                    } else {
+                        estimated_kb = val_data.parse::<u64>().ok();
+                    }
+                }
+                "SystemComponent" => {
+                    is_system_component = val_data == "0x1" || val_data == "1";
+                }
+                _ => {}
+            }
+        }
+        flush(
+            &mut display_name,
+            &mut install_location,
+            &mut estimated_kb,
+            &mut is_system_component,
+            &mut results,
+        );
+    }
+    results
+}
+
+fn collect_windows_steam_games() -> Vec<(String, PathBuf, Option<u64>)> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let mut steam_roots = Vec::new();
+    if let Ok(output) = std::process::Command::new("reg")
+        .args(["query", r"HKCU\Software\Valve\Steam", "/v", "SteamPath"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        for line in stdout.lines() {
+            if let Some(idx) = line.find("REG_SZ") {
+                let p = line[idx + 6..].trim().replace('/', "\\");
+                if !p.is_empty() {
+                    steam_roots.push(PathBuf::from(p).join("steamapps"));
+                }
+            }
+        }
+    }
+    if let Ok(pf86) = std::env::var("ProgramFiles(x86)") {
+        steam_roots.push(PathBuf::from(pf86).join("Steam").join("steamapps"));
+    }
+
+    let mut libraries = Vec::new();
+    let mut seen_libs = std::collections::HashSet::new();
+    for root in steam_roots {
+        if root.is_dir() && seen_libs.insert(root.to_string_lossy().to_lowercase()) {
+            let vdf = root.join("libraryfolders.vdf");
+            if let Ok(text) = fs::read_to_string(&vdf) {
+                for line in text.lines() {
+                    let trimmed = line.trim();
+                    if let Some(rest) = trimmed.strip_prefix("\"path\"") {
+                        let lib_path = rest.trim().trim_matches('"').replace("\\\\", "\\");
+                        if !lib_path.is_empty() {
+                            let steamapps = PathBuf::from(lib_path).join("steamapps");
+                            if steamapps.is_dir()
+                                && seen_libs.insert(steamapps.to_string_lossy().to_lowercase())
+                            {
+                                libraries.push(steamapps);
+                            }
+                        }
+                    }
+                }
+            }
+            libraries.push(root);
+        }
+    }
+
+    let mut games = Vec::new();
+    for lib in libraries {
+        let Ok(rd) = fs::read_dir(&lib) else {
+            continue;
+        };
+        for entry in rd.flatten() {
+            let fname = entry.file_name().to_string_lossy().to_string();
+            if !fname.starts_with("appmanifest_") || !fname.ends_with(".acf") {
+                continue;
+            }
+            let Ok(acf) = fs::read_to_string(entry.path()) else {
+                continue;
+            };
+            let mut game_name = None;
+            let mut installdir = None;
+            let mut size_on_disk = None;
+            for line in acf.lines() {
+                let t = line.trim();
+                if let Some(rest) = t.strip_prefix("\"name\"") {
+                    game_name = Some(rest.trim().trim_matches('"').to_string());
+                } else if let Some(rest) = t.strip_prefix("\"installdir\"") {
+                    installdir = Some(rest.trim().trim_matches('"').to_string());
+                } else if let Some(rest) = t.strip_prefix("\"SizeOnDisk\"") {
+                    size_on_disk = rest.trim().trim_matches('"').parse::<u64>().ok();
+                }
+            }
+            if let (Some(name), Some(dir_name)) = (game_name, installdir) {
+                let game_dir = lib.join("common").join(dir_name);
+                if game_dir.is_dir() {
+                    games.push((name, game_dir, size_on_disk));
+                }
+            }
+        }
+    }
+    games
+}
+
 pub fn collect_installed_apps(_app: &tauri::AppHandle) -> Vec<crate::models::InstalledApp> {
     use rayon::prelude::*;
     use std::collections::HashSet;
@@ -358,6 +545,12 @@ pub fn collect_installed_apps(_app: &tauri::AppHandle) -> Vec<crate::models::Ins
     let mut roots: Vec<(PathBuf, bool)> = Vec::new();
     if let Some(local_data) = dirs::data_local_dir() {
         roots.push((local_data.join("Programs"), false));
+    }
+    if let Some(home) = dirs::home_dir() {
+        let scoop_apps = home.join("scoop").join("apps");
+        if scoop_apps.is_dir() {
+            roots.push((scoop_apps, false));
+        }
     }
     if let Ok(pf) = std::env::var("ProgramFiles") {
         roots.push((PathBuf::from(pf), true));
@@ -370,27 +563,53 @@ pub fn collect_installed_apps(_app: &tauri::AppHandle) -> Vec<crate::models::Ins
     let local_app_data = dirs::data_local_dir();
 
     let mut seen_paths: HashSet<String> = HashSet::new();
-    let mut app_dirs = Vec::new();
+    let mut seen_names: HashSet<String> = HashSet::new();
+    let mut app_dirs: Vec<(String, PathBuf, bool, bool)> = Vec::new();
+
+    for (name, path, _est_size) in collect_windows_steam_games()
+        .into_iter()
+        .chain(collect_registry_installed_apps())
+    {
+        let name_lower = name.to_lowercase();
+        let p_norm = path.to_string_lossy().to_lowercase();
+        if name.eq_ignore_ascii_case("HyperDisk")
+            || crate::services::trash::is_protected_system_path(&path.to_string_lossy())
+            || !seen_paths.insert(p_norm)
+            || !seen_names.insert(name_lower)
+        {
+            continue;
+        }
+        let parent_writable = path.parent().is_some_and(is_dir_writable_by_user);
+        let can_uninstall = parent_writable && is_dir_writable_by_user(&path);
+        app_dirs.push((name, path, can_uninstall, false));
+    }
+
     for (root, is_system_root) in roots {
         let root_writable = is_dir_writable_by_user(&root);
         if let Ok(rd) = fs::read_dir(&root) {
             for entry in rd.flatten() {
                 let p = entry.path();
                 let name = entry.file_name().to_string_lossy().to_string();
+                let name_lower = name.to_lowercase();
                 let p_str = p.to_string_lossy().to_string();
+                let p_norm = p_str.to_lowercase();
                 if p.is_dir()
                     && !name.starts_with('.')
                     && !name.eq_ignore_ascii_case("HyperDisk")
                     && !name.eq_ignore_ascii_case("WindowsApps")
+                    && !name.eq_ignore_ascii_case("Common Files")
+                    && !name.eq_ignore_ascii_case("ModifiableWindowsApps")
+                    && !name.eq_ignore_ascii_case("Uninstall Information")
                     && !crate::services::trash::is_protected_system_path(&p_str)
-                    && seen_paths.insert(p_str)
+                    && seen_paths.insert(p_norm)
+                    && seen_names.insert(name_lower.clone())
                 {
-                    let can_uninstall = root_writable && is_dir_writable_by_user(&p);
-                    if can_uninstall && !is_system_root {
-                        app_dirs.push((name, p, can_uninstall, false));
-                    } else if can_uninstall {
-                        app_dirs.push((name, p, true, false));
-                    }
+                    let is_builtin_windows = is_system_root
+                        && (name_lower.starts_with("windows ")
+                            || name_lower == "internet explorer");
+                    let can_uninstall =
+                        !is_builtin_windows && root_writable && is_dir_writable_by_user(&p);
+                    app_dirs.push((name, p, can_uninstall, is_builtin_windows));
                 }
             }
         }

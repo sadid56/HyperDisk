@@ -139,14 +139,22 @@ pub fn scan_dev_bloat(target_path: Option<&str>) -> Vec<DevBloatItem> {
                 collect_app_heavy_caches(&config_dir, 0, &mut candidates);
             }
 
-            // Cross-platform everyday creative & gaming heavy caches
-            let media_roots = [
-                ("Adobe", home.join("Documents/Adobe"), "Media Cache"),
-                ("CapCut", home.join("Movies/CapCut/User Data/Cache"), "Media Cache"),
-                ("Final Cut", home.join("Movies"), "Media Cache"),
+            // Cross-platform everyday creative & gaming heavy caches (using OS-aware user dirs)
+            let docs_dir = dirs::document_dir().unwrap_or_else(|| home.join("Documents"));
+            let videos_dir = dirs::video_dir().unwrap_or_else(|| home.join("Movies"));
+            let mut media_roots = vec![
+                ("Adobe", docs_dir.join("Adobe"), "Media Cache"),
+                ("CapCut", videos_dir.join("CapCut/User Data/Cache"), "Media Cache"),
+                ("Final Cut", videos_dir.clone(), "Media Cache"),
                 ("Steam", home.join(".local/share/Steam/steamapps/shadercache"), "App Cache"),
                 ("Steam", home.join("Library/Application Support/Steam/steamapps/shadercache"), "App Cache"),
             ];
+            if let Some(local_d) = dirs::data_local_dir() {
+                media_roots.push(("Steam", local_d.join("Steam/steamapps/shadercache"), "App Cache"));
+            }
+            if let Some(roaming_d) = dirs::data_dir() {
+                media_roots.push(("Steam", roaming_d.join("Steam/steamapps/shadercache"), "App Cache"));
+            }
             for (label, root, kind) in media_roots {
                 if root.exists() && root.is_dir() {
                     if kind == "App Cache" {

@@ -23,19 +23,20 @@ pub fn search_system_directory(app: &tauri::AppHandle, query: &str) -> Vec<Direc
     let mut targets = Vec::new();
 
     if has_fda {
-        if let Ok(p) = app.path().download_dir() {
-            targets.push(p);
-        }
-        if let Ok(p) = app.path().document_dir() {
-            targets.push(p);
-        }
-        if let Ok(p) = app.path().desktop_dir() {
-            targets.push(p);
-        }
-        if let Some(ref h) = home {
-            targets.push(h.join("Pictures"));
-            targets.push(h.join("Movies"));
-            targets.push(h.join("Music"));
+        for dir in [
+            app.path().download_dir(),
+            app.path().document_dir(),
+            app.path().desktop_dir(),
+            app.path().picture_dir(),
+            app.path().video_dir(),
+            app.path().audio_dir(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if home.as_ref().is_none_or(|h| &dir != h) && !targets.contains(&dir) {
+                targets.push(dir);
+            }
         }
     }
 

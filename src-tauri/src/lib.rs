@@ -149,7 +149,9 @@ pub fn run() {
             commands::check_full_disk_access,
             commands::request_full_disk_access,
             commands::open_in_terminal,
-            commands::apply_background_settings
+            commands::apply_background_settings,
+            commands::download_release_update,
+            commands::apply_downloaded_update_and_restart
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
