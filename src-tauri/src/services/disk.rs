@@ -89,10 +89,10 @@ fn should_keep_mount(
     }
 
     if os == "linux" {
-        return external_like || is_root_mount(mount_str) || total_space > 0;
+        return external_like || is_root_mount_for_os(mount_str, os) || total_space > 0;
     }
 
-    external_like || is_root_mount(mount_str)
+    external_like || is_root_mount_for_os(mount_str, os)
 }
 
 fn device_basename(device: &str) -> String {
@@ -130,9 +130,18 @@ fn sysfs_removable(device: &str) -> Option<bool> {
     None
 }
 
-fn is_root_mount(path: &str) -> bool {
+fn is_root_mount_for_os(path: &str, os: &str) -> bool {
     let normalized = normalize_path_string(path);
-    crate::platform::is_root_mount(&normalized)
+    if os == std::env::consts::OS {
+        return crate::platform::is_root_mount(&normalized);
+    }
+    if os == "windows" {
+        normalized.len() == 2
+            && normalized.as_bytes()[0].is_ascii_alphabetic()
+            && normalized.ends_with(':')
+    } else {
+        normalized == "/"
+    }
 }
 
 pub fn get_disk_space(target_path: &str) -> Option<DiskSpaceInfo> {
@@ -378,6 +387,13 @@ mod tests {
         assert!(should_keep_mount("/run/media/user/USB", "vfat", 32_000_000_000, true, "linux"));
         assert!(!should_keep_mount("/boot/efi", "vfat", 512_000_000, false, "linux"));
         assert!(!should_keep_mount("/tmp", "tmpfs", 8_000_000_000, false, "linux"));
+    }
+
+    #[test]
+    fn windows_keeps_all_drive_letters_and_usb_drives() {
+        assert!(should_keep_mount("C:\\", "ntfs", 500_000_000_000, false, "windows"));
+        assert!(should_keep_mount("D:\\", "ntfs", 2_000_000_000_000, false, "windows"));
+        assert!(should_keep_mount("E:\\", "exfat", 64_000_000_000, true, "windows"));
     }
 }
 
