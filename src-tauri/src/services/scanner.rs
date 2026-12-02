@@ -167,6 +167,17 @@ impl ScanCache {
         }
     }
 
+    pub fn clear(&self) {
+        if let Some(prev) = self
+            .active
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            prev.cancelled.store(true, Ordering::Relaxed);
+        }
+    }
+
     pub fn get_path(&self, id: usize) -> Option<String> {
         self.active_session()?.get_path(id)
     }

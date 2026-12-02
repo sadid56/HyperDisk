@@ -193,7 +193,7 @@ pub fn apply_downloaded_update_and_restart(
             .spawn()
             .map_err(|e| format!("Failed to launch Windows updater: {}", e))?;
 
-        app.exit(0);
+        crate::request_app_exit(&app);
         return Ok(());
     }
 
@@ -210,9 +210,9 @@ pub fn apply_downloaded_update_and_restart(
 
         let target_app_str = target_app.to_string_lossy().to_string();
         let script = if lower.ends_with(".dmg") {
-            r#"sleep 1; MNT=$(mktemp -d /tmp/hyperdisk-dmg.XXXXXX); hdiutil attach -nobrowse -quiet -mountpoint "$MNT" "$1"; SRC=$(find "$MNT" -maxdepth 2 -name '*.app' | head -n 1); if [ -n "$SRC" ]; then rm -rf "$2" && cp -R "$SRC" "$2"; fi; hdiutil detach -quiet "$MNT" || true; rm -rf "$MNT"; open -n "$2""#
+            r#"sleep 1; MNT=$(mktemp -d /tmp/hyperdisk-dmg.XXXXXX); hdiutil attach -nobrowse -quiet -mountpoint "$MNT" "$1"; SRC=$(find "$MNT" -maxdepth 2 -name '*.app' | head -n 1); if [ -n "$SRC" ]; then rm -rf "$2" && cp -R "$SRC" "$2" && xattr -cr "$2" 2>/dev/null || true; fi; hdiutil detach -quiet "$MNT" || true; rm -rf "$MNT"; open -n "$2""#
         } else {
-            r#"sleep 1; EXT=$(mktemp -d /tmp/hyperdisk-tar.XXXXXX); tar -xzf "$1" -C "$EXT"; SRC=$(find "$EXT" -maxdepth 3 -name '*.app' | head -n 1); if [ -n "$SRC" ]; then rm -rf "$2" && cp -R "$SRC" "$2"; fi; rm -rf "$EXT"; open -n "$2""#
+            r#"sleep 1; EXT=$(mktemp -d /tmp/hyperdisk-tar.XXXXXX); tar -xzf "$1" -C "$EXT"; SRC=$(find "$EXT" -maxdepth 3 -name '*.app' | head -n 1); if [ -n "$SRC" ]; then rm -rf "$2" && cp -R "$SRC" "$2" && xattr -cr "$2" 2>/dev/null || true; fi; rm -rf "$EXT"; open -n "$2""#
         };
 
         std::process::Command::new("sh")
@@ -220,7 +220,7 @@ pub fn apply_downloaded_update_and_restart(
             .spawn()
             .map_err(|e| format!("Failed to launch macOS updater: {}", e))?;
 
-        app.exit(0);
+        crate::request_app_exit(&app);
         return Ok(());
     }
 
@@ -250,7 +250,7 @@ pub fn apply_downloaded_update_and_restart(
                         std::process::Command::new(&target)
                             .spawn()
                             .map_err(|e| format!("Failed to relaunch AppImage: {}", e))?;
-                        app.exit(0);
+                        crate::request_app_exit(&app);
                         return Ok(());
                     } else {
                         let _ = std::fs::rename(&backup, &target);
@@ -260,7 +260,7 @@ pub fn apply_downloaded_update_and_restart(
             std::process::Command::new(&path)
                 .spawn()
                 .map_err(|e| format!("Failed to launch updated AppImage: {}", e))?;
-            app.exit(0);
+            crate::request_app_exit(&app);
             return Ok(());
         }
 
@@ -273,7 +273,7 @@ pub fn apply_downloaded_update_and_restart(
                 .args(["-c", &cmd])
                 .spawn()
                 .map_err(|e| format!("Failed to install .deb update: {}", e))?;
-            app.exit(0);
+            crate::request_app_exit(&app);
             return Ok(());
         }
 
@@ -286,7 +286,7 @@ pub fn apply_downloaded_update_and_restart(
                 .args(["-c", &cmd])
                 .spawn()
                 .map_err(|e| format!("Failed to install .rpm update: {}", e))?;
-            app.exit(0);
+            crate::request_app_exit(&app);
             return Ok(());
         }
 
@@ -294,7 +294,7 @@ pub fn apply_downloaded_update_and_restart(
             .arg(&path)
             .spawn()
             .map_err(|e| format!("Failed to open update package: {}", e))?;
-        app.exit(0);
+        crate::request_app_exit(&app);
         return Ok(());
     }
 

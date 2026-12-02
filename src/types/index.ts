@@ -132,6 +132,7 @@ export interface InstalledApp {
   isSystemApp: boolean;
   safety: "safe" | "caution" | "risk";
   safetyReason: string;
+  iconDataUrl?: string | null;
 }
 
 export interface RemoveSafetyReport {

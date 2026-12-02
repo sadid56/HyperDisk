@@ -171,6 +171,7 @@ pub fn toggle_autostart(app_name: &str, enabled: bool) -> Result<(), String> {
     <key>ProgramArguments</key>
     <array>
         <string>{}</string>
+        <string>--tray</string>
     </array>
     <key>RunAtLoad</key>
     <true/>
@@ -342,23 +343,120 @@ pub fn configure_tray_icon(
     tray_builder.icon_templated(tray_icon)
 }
 
-fn read_bundle_id(app_path: &Path) -> String {
+/// Reads CFBundleIdentifier and icon file/name hint from a bundle's Info.plist in one pass.
+fn read_bundle_metadata(app_path: &Path) -> (String, Option<String>) {
     let plist = app_path.join("Contents/Info.plist");
     if !plist.exists() {
-        return String::new();
+        return (String::new(), None);
     }
     let Ok(output) = std::process::Command::new("plutil")
-        .args(["-extract", "CFBundleIdentifier", "raw", "-o", "-"])
+        .args(["-convert", "json", "-o", "-"])
         .arg(&plist)
         .output()
     else {
-        return String::new();
+        return (String::new(), None);
     };
-    if output.status.success() {
-        String::from_utf8_lossy(&output.stdout).trim().to_string()
-    } else {
-        String::new()
+    if !output.status.success() {
+        return (String::new(), None);
     }
+    let Ok(json) = serde_json::from_slice::<serde_json::Value>(&output.stdout) else {
+        return (String::new(), None);
+    };
+    let bundle_id = json
+        .get("CFBundleIdentifier")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    let icon_hint = json
+        .get("CFBundleIconFile")
+        .or_else(|| json.get("CFBundleIconName"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    (bundle_id, icon_hint)
+}
+
+fn find_icns_path(app_path: &Path, icon_hint: Option<&str>) -> Option<PathBuf> {
+    let res_dir = app_path.join("Contents/Resources");
+    if !res_dir.is_dir() {
+        return None;
+    }
+
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(hint) = icon_hint {
+        candidates.push(res_dir.join(hint));
+        if !hint.to_ascii_lowercase().ends_with(".icns") {
+            candidates.push(res_dir.join(format!("{}.icns", hint)));
+        }
+    }
+    candidates.push(res_dir.join("AppIcon.icns"));
+    candidates.push(res_dir.join("app.icns"));
+    candidates.push(res_dir.join("icon.icns"));
+
+    if let Some(found) = candidates.into_iter().find(|p| p.is_file()) {
+        return Some(found);
+    }
+
+    fs::read_dir(&res_dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            p.is_file()
+                && p.extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("icns"))
+        })
+}
+
+/// Converts a macOS .icns bundle icon into a cached 64x64 PNG data URL for instant UI rendering.
+fn extract_app_icon_data_url(app_path: &Path, icon_hint: Option<&str>) -> Option<String> {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    use std::process::Stdio;
+    use std::time::UNIX_EPOCH;
+
+    let icns_path = find_icns_path(app_path, icon_hint)?;
+    let meta = fs::metadata(&icns_path).ok()?;
+    let mtime_secs = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+
+    let mut hasher = DefaultHasher::new();
+    app_path.hash(&mut hasher);
+    icns_path.hash(&mut hasher);
+    meta.len().hash(&mut hasher);
+    mtime_secs.hash(&mut hasher);
+    let cache_key = hasher.finish();
+
+    let cache_dir = super::app_icon_cache_dir();
+    let cached_png = cache_dir.join(format!("{:016x}.png", cache_key));
+
+    if !cached_png.is_file() {
+        let status = std::process::Command::new("/usr/bin/sips")
+            .args(["-s", "format", "png", "-z", "64", "64"])
+            .arg(&icns_path)
+            .arg("--out")
+            .arg(&cached_png)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .ok()?;
+        if !status.success() {
+            let _ = fs::remove_file(&cached_png);
+            return None;
+        }
+    }
+
+    let png_bytes = fs::read(&cached_png).ok()?;
+    if png_bytes.is_empty() {
+        return None;
+    }
+    Some(format!("data:image/png;base64,{}", super::encode_base64(&png_bytes)))
 }
 
 fn collect_app_bundles(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
@@ -493,7 +591,7 @@ pub fn collect_installed_apps(_app: &tauri::AppHandle) -> Vec<crate::models::Ins
     // Keep user-installed apps (including root-owned .pkg apps in /Applications,
     // marked with `can_uninstall = false`), while excluding SIP-protected /System apps
     // and keeping them in `known_tokens` so their ~/Library data isn't flagged as orphan.
-    let mut apps_with_ids: Vec<(String, PathBuf, String, bool)> = bundle_paths
+    let mut apps_with_ids: Vec<(String, PathBuf, String, bool, Option<String>)> = bundle_paths
         .into_par_iter()
         .filter_map(|app_path| {
             let name = app_path
@@ -508,12 +606,13 @@ pub fn collect_installed_apps(_app: &tauri::AppHandle) -> Vec<crate::models::Ins
             if is_system_app {
                 return None;
             }
-            let bundle_id = read_bundle_id(&app_path);
-            Some((name, app_path, bundle_id, can_uninstall))
+            let (bundle_id, icon_hint) = read_bundle_metadata(&app_path);
+            let icon_data_url = extract_app_icon_data_url(&app_path, icon_hint.as_deref());
+            Some((name, app_path, bundle_id, can_uninstall, icon_data_url))
         })
         .collect();
 
-    for (_, _, bid, _) in &apps_with_ids {
+    for (_, _, bid, _, _) in &apps_with_ids {
         if !bid.is_empty() {
             let bid_lower = bid.to_lowercase();
             known_tokens.insert(bid_lower.clone());
@@ -534,12 +633,13 @@ pub fn collect_installed_apps(_app: &tauri::AppHandle) -> Vec<crate::models::Ins
         app_path: PathBuf,
         bundle_id: String,
         can_uninstall: bool,
+        icon_data_url: Option<String>,
         matched: Vec<(&'a str, PathBuf)>,
     }
 
     // First match leftovers sequentially (fast string matching), then size in parallel
     let mut app_candidates: Vec<AppCandidate<'_>> = Vec::new();
-    for (name, app_path, bundle_id, can_uninstall) in apps_with_ids.drain(..) {
+    for (name, app_path, bundle_id, can_uninstall, icon_data_url) in apps_with_ids.drain(..) {
         let name_lower = name.to_lowercase();
         let name_compact = name_lower.replace(' ', "");
         let bid_lower = bundle_id.to_lowercase();
@@ -569,6 +669,7 @@ pub fn collect_installed_apps(_app: &tauri::AppHandle) -> Vec<crate::models::Ins
             app_path,
             bundle_id,
             can_uninstall,
+            icon_data_url,
             matched,
         });
     }
@@ -621,6 +722,7 @@ pub fn collect_installed_apps(_app: &tauri::AppHandle) -> Vec<crate::models::Ins
                 is_system_app: false,
                 safety: safety.to_string(),
                 safety_reason,
+                icon_data_url: cand.icon_data_url,
             }
         })
         .collect();
@@ -681,6 +783,7 @@ pub fn collect_installed_apps(_app: &tauri::AppHandle) -> Vec<crate::models::Ins
                 is_system_app: false,
                 safety: safety.to_string(),
                 safety_reason,
+                icon_data_url: None,
             })
         })
         .collect();

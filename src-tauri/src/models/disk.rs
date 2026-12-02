@@ -92,6 +92,7 @@ pub struct InstalledApp {
     pub is_system_app: bool,
     pub safety: String,
     pub safety_reason: String,
+    pub icon_data_url: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]

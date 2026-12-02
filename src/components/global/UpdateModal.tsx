@@ -1,4 +1,5 @@
-import React, { useEffect } from "react";
+import React from "react";
+import { useKeyDown } from "../../hooks/useKeyDown";
 import {
   Download,
   X,
@@ -42,14 +43,9 @@ export const UpdateModal: React.FC<UpdateModalProps> = React.memo(
     onSkip,
     onRetry,
   }) => {
-    useEffect(() => {
-      if (!isOpen || installing) return;
-      const handleKeyDown = (e: KeyboardEvent) => {
-        if (e.key === "Escape") onSkip();
-      };
-      window.addEventListener("keydown", handleKeyDown);
-      return () => window.removeEventListener("keydown", handleKeyDown);
-    }, [isOpen, installing, onSkip]);
+    useKeyDown((e) => {
+      if (e.key === "Escape") onSkip();
+    }, isOpen && !installing);
 
     if (!isOpen) return null;
 

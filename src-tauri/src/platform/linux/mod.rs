@@ -248,7 +248,6 @@ pub fn collect_extra_removable_drives(drives: &mut Vec<SystemDrive>) {
 
 pub fn get_user_folders(app: &tauri::AppHandle) -> Vec<UserFolder> {
     let mut standard_paths = Vec::new();
-    standard_paths.push(("Applications".to_string(), PathBuf::from("/Applications")));
 
     if let Ok(p) = app.path().document_dir() {
         standard_paths.push(("Documents".to_string(), p));
@@ -292,7 +291,7 @@ Type=Application
 Version=1.0
 Name={}
 Comment={} startup launcher
-Exec={}
+Exec="{}" --tray
 Icon={}
 Terminal=false
 StartupNotify=false"#,
@@ -501,6 +500,7 @@ struct DesktopEntryInfo {
     display_name: String,
     exec_line: Option<String>,
     working_dir: Option<String>,
+    icon_name: Option<String>,
     is_user_writable: bool,
 }
 
@@ -509,6 +509,7 @@ fn parse_desktop_entry(path: &Path) -> Option<DesktopEntryInfo> {
     let mut name = None;
     let mut exec_line = None;
     let mut working_dir = None;
+    let mut icon_name = None;
     let mut entry_type: Option<String> = None;
     let mut in_main_section = false;
     for line in content.lines() {
@@ -549,6 +550,13 @@ fn parse_desktop_entry(path: &Path) -> Option<DesktopEntryInfo> {
                 }
             }
         }
+        if icon_name.is_none() {
+            if let Some(val) = trimmed.strip_prefix("Icon=") {
+                if !val.trim().is_empty() {
+                    icon_name = Some(val.trim().to_string());
+                }
+            }
+        }
     }
     if let Some(t) = entry_type {
         if t != "Application" {
@@ -563,6 +571,7 @@ fn parse_desktop_entry(path: &Path) -> Option<DesktopEntryInfo> {
         display_name,
         exec_line,
         working_dir,
+        icon_name,
         is_user_writable,
     })
 }
@@ -773,6 +782,159 @@ fn resolve_linux_app_size(
     fs::symlink_metadata(desktop_path).map(|m| m.len()).unwrap_or(4096)
 }
 
+fn icon_mime_for_path(path: &Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => Some("image/png"),
+        "svg" | "svgz" => Some("image/svg+xml"),
+        "webp" => Some("image/webp"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "ico" => Some("image/x-icon"),
+        _ => None,
+    }
+}
+
+fn read_icon_as_data_url(path: &Path) -> Option<String> {
+    let mime = icon_mime_for_path(path)?;
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > 512 * 1024 {
+        return None;
+    }
+    let bytes = fs::read(path).ok()?;
+    Some(format!("data:{};base64,{}", mime, super::encode_base64(&bytes)))
+}
+
+fn collect_xdg_icon_roots(home: &Path, data_dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let mut share_bases = vec![
+        data_dir.to_path_buf(),
+        home.join(".local/share"),
+        home.join(".nix-profile/share"),
+        data_dir.join("flatpak/exports/share"),
+        home.join(".local/share/flatpak/exports/share"),
+        PathBuf::from("/usr/local/share"),
+        PathBuf::from("/usr/share"),
+        PathBuf::from("/var/lib/flatpak/exports/share"),
+        PathBuf::from("/run/current-system/sw/share"),
+    ];
+    if let Ok(xdg_data_dirs) = std::env::var("XDG_DATA_DIRS") {
+        for raw in xdg_data_dirs.split(':').filter(|s| !s.trim().is_empty()) {
+            let cand = PathBuf::from(raw.trim());
+            if !share_bases.contains(&cand) {
+                share_bases.push(cand);
+            }
+        }
+    }
+
+    let mut icon_roots = Vec::new();
+    let legacy_home_icons = home.join(".icons");
+    if legacy_home_icons.is_dir() {
+        icon_roots.push(legacy_home_icons);
+    }
+    let mut pixmap_dirs = Vec::new();
+    for base in share_bases {
+        let icons = base.join("icons");
+        if icons.is_dir() && !icon_roots.contains(&icons) {
+            icon_roots.push(icons);
+        }
+        let pixmaps = base.join("pixmaps");
+        if pixmaps.is_dir() && !pixmap_dirs.contains(&pixmap_dirs_item(&pixmaps)) {
+            pixmap_dirs.push(pixmaps);
+        }
+    }
+
+    let mut themes = Vec::new();
+    for root in &icon_roots {
+        let hicolor = root.join("hicolor");
+        if hicolor.is_dir() && !themes.contains(&hicolor) {
+            themes.push(hicolor);
+        }
+    }
+    for root in &icon_roots {
+        if let Ok(rd) = fs::read_dir(root) {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                if p.is_dir() && !themes.contains(&p) {
+                    themes.push(p);
+                }
+            }
+        }
+    }
+    (themes, pixmap_dirs)
+}
+
+#[inline]
+fn pixmap_dirs_item(p: &Path) -> PathBuf {
+    p.to_path_buf()
+}
+
+fn find_icon_in_dir(dir: &Path, name: &str) -> Option<PathBuf> {
+    for ext in ["png", "svg", "webp", "jpg", "ico"] {
+        let cand = dir.join(format!("{}.{}", name, ext));
+        if cand.is_file() {
+            return Some(cand);
+        }
+    }
+    None
+}
+
+fn resolve_linux_icon_data_url(
+    icon_val: Option<&str>,
+    desktop_path: &Path,
+    icon_themes: &[PathBuf],
+    pixmap_dirs: &[PathBuf],
+) -> Option<String> {
+    let icon = icon_val?.trim();
+    if icon.is_empty() {
+        return None;
+    }
+
+    let direct = Path::new(icon);
+    if direct.is_absolute() {
+        return read_icon_as_data_url(direct);
+    }
+
+    let clean_name = direct
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|_| icon_mime_for_path(direct).is_some())
+        .unwrap_or(icon);
+
+    // Check bundle-local share/icons or pixmaps near the .desktop file (Snap/AppImage/portable)
+    if let Some(apps_dir) = desktop_path.parent() {
+        if let Some(share_dir) = apps_dir.parent() {
+            let local_pixmaps = share_dir.join("pixmaps");
+            if let Some(found) = find_icon_in_dir(&local_pixmaps, clean_name) {
+                if let Some(url) = read_icon_as_data_url(&found) {
+                    return Some(url);
+                }
+            }
+        }
+    }
+
+    const SIZES: &[&str] = &["64x64", "128x128", "48x48", "256x256", "scalable", "32x32", "512x512"];
+    for theme in icon_themes {
+        for size in SIZES {
+            for sub in [theme.join(size).join("apps"), theme.join(size), theme.join("apps").join(size)] {
+                if let Some(found) = find_icon_in_dir(&sub, clean_name) {
+                    if let Some(url) = read_icon_as_data_url(&found) {
+                        return Some(url);
+                    }
+                }
+            }
+        }
+    }
+
+    for pixmap in pixmap_dirs {
+        if let Some(found) = find_icon_in_dir(pixmap, clean_name) {
+            if let Some(url) = read_icon_as_data_url(&found) {
+                return Some(url);
+            }
+        }
+    }
+
+    None
+}
+
 pub fn collect_installed_apps(_app: &tauri::AppHandle) -> Vec<crate::models::InstalledApp> {
     use rayon::prelude::*;
     use std::collections::HashSet;
@@ -806,10 +968,18 @@ pub fn collect_installed_apps(_app: &tauri::AppHandle) -> Vec<crate::models::Ins
     }
 
     let steam_libs = collect_steam_library_dirs(&home, &data_dir);
+    let (icon_themes, pixmap_dirs) = collect_xdg_icon_roots(&home, &data_dir);
 
     let mut seen_names: HashSet<String> = HashSet::new();
-    let mut entries: Vec<(String, String, PathBuf, Option<String>, Option<String>, bool)> =
-        Vec::new();
+    let mut entries: Vec<(
+        String,
+        String,
+        PathBuf,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        bool,
+    )> = Vec::new();
     for dir in app_dirs {
         let Ok(rd) = fs::read_dir(&dir) else {
             continue;
@@ -835,6 +1005,7 @@ pub fn collect_installed_apps(_app: &tauri::AppHandle) -> Vec<crate::models::Ins
                 p,
                 info.exec_line,
                 info.working_dir,
+                info.icon_name,
                 info.is_user_writable,
             ));
         }
@@ -842,7 +1013,7 @@ pub fn collect_installed_apps(_app: &tauri::AppHandle) -> Vec<crate::models::Ins
 
     let mut apps: Vec<crate::models::InstalledApp> = entries
         .into_par_iter()
-        .map(|(name, stem, path, exec_line, working_dir, can_uninstall)| {
+        .map(|(name, stem, path, exec_line, working_dir, icon_name, can_uninstall)| {
             let mut leftovers = Vec::new();
             let mut leftover_size = 0u64;
             let name_lower = name.to_lowercase();
@@ -902,6 +1073,8 @@ pub fn collect_installed_apps(_app: &tauri::AppHandle) -> Vec<crate::models::Ins
                     "User-owned desktop entry and user-level config/cache.".to_string(),
                 )
             };
+            let icon_data_url =
+                resolve_linux_icon_data_url(icon_name.as_deref(), &path, &icon_themes, &pixmap_dirs);
             crate::models::InstalledApp {
                 name,
                 path: path.to_string_lossy().to_string(),
@@ -914,6 +1087,7 @@ pub fn collect_installed_apps(_app: &tauri::AppHandle) -> Vec<crate::models::Ins
                 is_system_app,
                 safety: safety.to_string(),
                 safety_reason,
+                icon_data_url,
             }
         })
         .collect();

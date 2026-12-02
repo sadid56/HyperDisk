@@ -2,7 +2,8 @@ import { isMacPlatform } from "../utils/pathUtils";
 import { Settings, Search, RefreshCw, Folder } from "lucide-react";
 import { Button } from "../components/ui/Button";
 import { useLocation, useNavigate } from "react-router-dom";
-import React, { useEffect } from "react";
+import React from "react";
+import { useKeyDown } from "../hooks/useKeyDown";
 
 interface HeaderProps {
   onSelectFolder: () => void;
@@ -21,18 +22,14 @@ export const Header: React.FC<HeaderProps> = React.memo(
     const isSettings = location.pathname === "/settings";
     const canSearch = !isSettings;
 
-    useEffect(() => {
-      const handleKeyDown = (e: KeyboardEvent) => {
-        if ((e.ctrlKey || e.metaKey) && e.key === "k") {
-          e.preventDefault();
-          if (canSearch) {
-            onOpenSearchModal();
-          }
+    useKeyDown((e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "k") {
+        e.preventDefault();
+        if (canSearch) {
+          onOpenSearchModal();
         }
-      };
-      window.addEventListener("keydown", handleKeyDown);
-      return () => window.removeEventListener("keydown", handleKeyDown);
-    }, [onOpenSearchModal, canSearch]);
+      }
+    });
 
     return (
       <header

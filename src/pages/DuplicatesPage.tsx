@@ -9,16 +9,46 @@ import { invoke } from "@tauri-apps/api/core";
 import { showToast } from "../providers/ToastProvider";
 import { AlertModal } from "../components/ui/AlertModal";
 import { Button } from "../components/ui/Button";
+import { Card } from "../components/ui/Card";
 import { Checkbox } from "../components/ui/Checkbox";
 import { Input } from "../components/ui/Input";
+import { Skeleton } from "../components/ui/Skeleton";
 import { FdaNoticeBanner } from "../components/common/FdaNoticeBanner";
 import { DuplicateGroupCard } from "../features/duplicates/DuplicateGroupCard";
 
-const LoadingSkeleton = () => (
-  <div className='space-y-3 animate-pulse py-2'>
-    <div className='h-14 w-full rounded-xl bg-surface border border-surface-border' />
-    <div className='h-14 w-full rounded-xl bg-surface border border-surface-border' />
-    <div className='h-14 w-full rounded-xl bg-surface border border-surface-border' />
+const DuplicatesSkeleton = () => (
+  <div className='space-y-4'>
+    {[170, 140, 195].map((w, idx) => {
+      const delay = idx * 75;
+      return (
+        <Card key={idx} variant='default' padding='md' className='space-y-4'>
+          <div className='flex items-center justify-between border-b border-surface-border pb-3'>
+            <div className='flex items-center gap-3 min-w-0 flex-1'>
+              <Skeleton width={36} height={36} rounded='lg' className='shrink-0' delayMs={delay} />
+              <div className='min-w-0 flex-1 space-y-2'>
+                <Skeleton width={w} height={14} rounded='sm' delayMs={delay + 35} />
+                <Skeleton width={135} height={11} rounded='sm' delayMs={delay + 70} />
+              </div>
+            </div>
+            <Skeleton width={88} height={13} rounded='sm' className='shrink-0' delayMs={delay + 55} />
+          </div>
+          <div className='space-y-2'>
+            {[0, 1].map((row) => (
+              <div
+                key={row}
+                className='flex items-center justify-between gap-3 bg-surface-subtle p-2.5 rounded-lg border border-surface-border'
+              >
+                <Skeleton width={row === 0 ? 280 : 240} height={11} rounded='sm' delayMs={delay + 90 + row * 40} />
+                <div className='flex items-center gap-2 shrink-0'>
+                  <Skeleton width={20} height={20} rounded='sm' delayMs={delay + 110} />
+                  <Skeleton width={row === 0 ? 38 : 64} height={22} rounded='md' delayMs={delay + 130} />
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      );
+    })}
   </div>
 );
 
@@ -168,9 +198,9 @@ export const DuplicatesPage: React.FC<DuplicatesPageProps> = ({
             <span className='text-[11px] font-medium text-text-secondary shrink-0'>Scope:</span>
             <span
               className='text-[11px] font-mono text-text-primary bg-surface-subtle border border-surface-border rounded-md px-2 py-1 truncate max-w-75'
-              title={targetPath ?? "Downloads, Documents & Desktop"}
+              title={targetPath ?? "Downloads, Documents, Desktop, Pictures, Videos & Music"}
             >
-              {targetPath ?? "Default (Downloads, Documents, Desktop)"}
+              {targetPath ?? "Default (All User Folders)"}
             </span>
             {targetPath && (
               <Button
@@ -221,7 +251,7 @@ export const DuplicatesPage: React.FC<DuplicatesPageProps> = ({
         {!targetPath && <FdaNoticeBanner />}
 
         {loading ? (
-          <LoadingSkeleton />
+          <DuplicatesSkeleton />
         ) : filteredGroups.length === 0 ? (
           <EmptyState
             message={

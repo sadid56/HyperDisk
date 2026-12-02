@@ -59,13 +59,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = React.memo(({ updater }
     setAutoStart(val);
     localStorage.setItem("hyperdisk_auto_start", String(val));
     applySettings(val, systemTray, diskMonitor);
-    showToast({
-      message: val ? "Startup Enabled" : "Startup Disabled",
-      description: val 
-        ? "HyperDisk will now start automatically when you boot your system." 
-        : "HyperDisk will no longer start on boot.",
-      type: "success",
-    });
   }, [autoStart, systemTray, diskMonitor, applySettings]);
 
   const handleToggleSystemTray = useCallback(() => {
@@ -73,13 +66,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = React.memo(({ updater }
     setSystemTray(val);
     localStorage.setItem("hyperdisk_system_tray", String(val));
     applySettings(autoStart, val, diskMonitor);
-    showToast({
-      message: val ? "Minimize to Tray Active" : "Minimize to Tray Inactive",
-      description: val 
-        ? "Closing the app will now keep it running in the background system tray." 
-        : "Closing the app will quit the application completely.",
-      type: "success",
-    });
   }, [autoStart, systemTray, diskMonitor, applySettings]);
 
   const handleToggleDiskMonitor = useCallback(() => {
@@ -87,13 +73,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = React.memo(({ updater }
     setDiskMonitor(val);
     localStorage.setItem("hyperdisk_disk_monitor", String(val));
     applySettings(autoStart, systemTray, val);
-    showToast({
-      message: val ? "Storage Alerts Enabled" : "Storage Alerts Disabled",
-      description: val 
-        ? "You will receive system notifications when disk space drops below 10% or 5 GB." 
-        : "Disk space monitoring alerts are now disabled.",
-      type: "success",
-    });
   }, [autoStart, systemTray, diskMonitor, applySettings]);
 
   useEffect(() => {
@@ -103,11 +82,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = React.memo(({ updater }
   const handleResetFdaPrompt = useCallback(() => {
     localStorage.removeItem("hyperdisk_fda_dismissed");
     setFdaDismissed(false);
-    showToast({
-      message: "Prompt Reset",
-      description: "You will be prompted for Full Disk Access again on next startup if it remains disabled.",
-      type: "success",
-    });
   }, []);
 
   const handleCheckStatus = useCallback(async () => {

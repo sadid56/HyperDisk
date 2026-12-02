@@ -6,9 +6,48 @@ pub mod platform;
 pub use models::FileNode;
 pub use services::ScanCache;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-use tauri::tray::TrayIconBuilder;
-use tauri::{Emitter, Manager};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{Emitter, Manager, WebviewWindowBuilder};
+
+struct TrayExitAllowed(AtomicBool);
+
+pub fn request_app_exit(app: &tauri::AppHandle) {
+    app.state::<TrayExitAllowed>()
+        .0
+        .store(true, Ordering::Relaxed);
+    app.exit(0);
+}
+
+fn show_or_recreate_main_window(app: &tauri::AppHandle, route: Option<&str>) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        if let Some(target_route) = route {
+            let _ = app.emit("tray-navigate", target_route);
+        }
+        return;
+    }
+
+    if let Some(win_cfg) = app.config().app.windows.first() {
+        if let Ok(builder) = WebviewWindowBuilder::from_config(app, win_cfg) {
+            if let Ok(window) = builder.build() {
+                let _ = window.show();
+                let _ = window.set_focus();
+                if let Some(target_route) = route {
+                    let app_clone = app.clone();
+                    let route_owned = target_route.to_string();
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(tokio::time::Duration::from_millis(350)).await;
+                        let _ = app_clone.emit("tray-navigate", route_owned);
+                    });
+                }
+            }
+        }
+    }
+}
 
 fn format_primary_disk_status() -> String {
     let drives = crate::services::get_system_drives();
@@ -34,6 +73,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(ScanCache::new())
         .manage(crate::services::monitor::MonitorState::new())
+        .manage(TrayExitAllowed(AtomicBool::new(false)))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
@@ -62,26 +102,40 @@ pub fn run() {
 
             let _tray = tray_builder
                 .menu(&tray_menu)
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        show_or_recreate_main_window(tray.app_handle(), None);
+                    }
+                })
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => {
-                        if let Some(window) = app.get_webview_window("main") {
-                            let _ = window.show();
-                            let _ = window.set_focus();
-                        }
+                        show_or_recreate_main_window(app, None);
                     }
                     "settings" => {
-                        if let Some(window) = app.get_webview_window("main") {
-                            let _ = window.show();
-                            let _ = window.set_focus();
-                        }
-                        let _ = app.emit("tray-navigate", "/settings");
+                        show_or_recreate_main_window(app, Some("/settings"));
                     }
                     "quit" => {
+                        app.state::<TrayExitAllowed>()
+                            .0
+                            .store(true, Ordering::Relaxed);
                         app.exit(0);
                     }
                     _ => {}
                 })
                 .build(app)?;
+
+            // If launched from OS autostart (--tray), destroy the initial WebView window
+            // so the app sleeps in the tray under ~20 MB until the user opens it.
+            if std::env::args().any(|arg| arg == "--tray" || arg == "--minimized") {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.destroy();
+                }
+            }
 
             // Initialize background monitoring loop
             let app_handle = app.handle().clone();
@@ -108,13 +162,14 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            if let tauri::WindowEvent::CloseRequested { .. } = event {
                 let app = window.app_handle();
                 let state = app.state::<crate::services::monitor::MonitorState>();
                 let settings = state.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 if settings.system_tray {
-                    let _ = window.hide();
-                    api.prevent_close();
+                    // Allow the WebView window to close and release its memory (~200+ MB)
+                    // while keeping the lightweight Rust tray monitor alive.
+                    app.state::<ScanCache>().clear();
                 }
             }
         })
@@ -153,6 +208,29 @@ pub fn run() {
             commands::download_release_update,
             commands::apply_downloaded_update_and_restart
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app_handle, event| match event {
+            tauri::RunEvent::ExitRequested { api, .. } => {
+                let allow_exit = app_handle
+                    .state::<TrayExitAllowed>()
+                    .0
+                    .load(Ordering::Relaxed);
+                if !allow_exit {
+                    let state = app_handle.state::<crate::services::monitor::MonitorState>();
+                    let settings = state.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                    if settings.system_tray {
+                        api.prevent_exit();
+                    }
+                }
+            }
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen {
+                has_visible_windows,
+                ..
+            } if !has_visible_windows => {
+                show_or_recreate_main_window(app_handle, None);
+            }
+            _ => {}
+        });
 }

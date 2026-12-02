@@ -6,6 +6,7 @@ import { Button } from "../ui/Button";
 import { getFullPath, getPathDirname } from "../../utils/pathUtils";
 import { useSystemSearch } from "../../hooks/useSystemSearch";
 import { useOutsideClick } from "../../hooks/useOutsideClick";
+import { useKeyDown } from "../../hooks/useKeyDown";
 
 interface SearchModalProps {
   isOpen: boolean;
@@ -134,36 +135,29 @@ export const SearchModal: React.FC<SearchModalProps> = React.memo(
       handleSelectResult,
     };
 
-    useEffect(() => {
-      if (!isOpen) return;
+    useKeyDown((e) => {
+      const s = keyboardRef.current;
+      if (!s.isOpen) return;
 
-      const listener = (e: KeyboardEvent) => {
-        const s = keyboardRef.current;
-        if (!s.isOpen) return;
-
-        if (e.key === "Escape") {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        s.onClose();
+      } else if (e.key === "ArrowDown") {
+        if (s.activeResults.length === 0) return;
+        e.preventDefault();
+        setSelectedIndex((prev) => (prev + 1) % s.activeResults.length);
+      } else if (e.key === "ArrowUp") {
+        if (s.activeResults.length === 0) return;
+        e.preventDefault();
+        setSelectedIndex((prev) => (prev - 1 + s.activeResults.length) % s.activeResults.length);
+      } else if (e.key === "Enter") {
+        const node = s.activeResults[s.safeSelectedIndex];
+        if (node) {
           e.preventDefault();
-          s.onClose();
-        } else if (e.key === "ArrowDown") {
-          if (s.activeResults.length === 0) return;
-          e.preventDefault();
-          setSelectedIndex((prev) => (prev + 1) % s.activeResults.length);
-        } else if (e.key === "ArrowUp") {
-          if (s.activeResults.length === 0) return;
-          e.preventDefault();
-          setSelectedIndex((prev) => (prev - 1 + s.activeResults.length) % s.activeResults.length);
-        } else if (e.key === "Enter") {
-          const node = s.activeResults[s.safeSelectedIndex];
-          if (node) {
-            e.preventDefault();
-            s.handleSelectResult(node);
-          }
+          s.handleSelectResult(node);
         }
-      };
-
-      window.addEventListener("keydown", listener);
-      return () => window.removeEventListener("keydown", listener);
-    }, [isOpen]);
+      }
+    }, isOpen);
 
     useEffect(() => {
       setSelectedIndex(0);

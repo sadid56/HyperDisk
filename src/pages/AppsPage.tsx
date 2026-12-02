@@ -157,14 +157,24 @@ export const AppsPage: React.FC = () => {
                         type='button'
                         onClick={() => hasLeftovers && toggleExpand(app.path)}
                         disabled={!hasLeftovers}
-                        className={`w-9 h-9 rounded-lg border flex items-center justify-center shrink-0 transition-colors ${
+                        className={`w-9 h-9 rounded-lg border flex items-center justify-center shrink-0 overflow-hidden transition-colors ${
                           app.isOrphan
                             ? "bg-warning/10 border-warning/25 text-warning"
                             : "bg-surface-subtle border-surface-border text-accent"
                         } ${hasLeftovers ? "cursor-pointer hover:border-border-strong" : "cursor-default"}`}
                         title={hasLeftovers ? "Inspect associated data paths" : app.name}
                       >
-                        <Package className='w-4.5 h-4.5' />
+                        {app.iconDataUrl ? (
+                          <img
+                            src={app.iconDataUrl}
+                            alt={`${app.name} icon`}
+                            className='w-7 h-7 object-contain rounded-md'
+                            loading='lazy'
+                            draggable={false}
+                          />
+                        ) : (
+                          <Package className='w-4.5 h-4.5' />
+                        )}
                       </button>
 
                       <div className='min-w-0'>
