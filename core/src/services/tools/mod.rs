@@ -10,10 +10,11 @@ mod tests;
 pub use apps_safety::{
     find_running_processes_for_app, get_app_remove_safety, get_installed_apps,
 };
+pub use crate::platform::linux_cleanup::is_protected_cache_name as is_linux_protected_cache_name;
+pub use crate::platform::macos_cleanup::is_protected_cache_name as is_macos_protected_cache_name;
 pub use cleanup::{
     collect_cleanup_targets_with_env, discover_browser_caches, get_cleanup_details,
-    get_cleanup_suggestions, is_installer_file, is_linux_protected_cache_name,
-    is_macos_protected_cache_name, is_older_than_hours, is_tree_older_than_hours,
+    get_cleanup_suggestions, is_installer_file, is_older_than_hours, is_tree_older_than_hours,
     is_windows_thumbcache_file, perform_system_cleanup, remove_linux_trash_item, CleanupEnv,
 };
 pub use duplicates::{get_duplicate_files, get_duplicate_files_in, normalize_filename};

@@ -67,67 +67,6 @@ pub fn is_tree_older_than_hours(path: &Path, hours: u64) -> bool {
     tree_descendants_older_than(path, hours, 0)
 }
 
-pub fn is_macos_protected_cache_name(name: &str) -> bool {
-    let lower = name.to_lowercase();
-    if lower.starts_with("com.apple.") {
-        return true;
-    }
-    matches!(
-        lower.as_str(),
-        "cloudkit"
-            | "familycircle"
-            | "geoservices"
-            | "metadata"
-            | "passkit"
-            | "com.hyperdisk"
-            | "google"
-            | "bravesoftware"
-            | "microsoft edge"
-            | "firefox"
-            | "homebrew"
-            | "pip"
-            | "yarn"
-            | "pnpm"
-            | "composer"
-            | "go-build"
-            | "cocoapods"
-    )
-}
-
-pub fn is_linux_protected_cache_name(name: &str) -> bool {
-    let lower = name.to_lowercase();
-    matches!(
-        lower.as_str(),
-        "thumbnails"
-            | "mozilla"
-            | "google-chrome"
-            | "chromium"
-            | "bravesoftware"
-            | "pip"
-            | "yarn"
-            | "pnpm"
-            | "composer"
-            | "go-build"
-            | "huggingface"
-            | "torch"
-            | "ollama"
-            | "mesa_shader_cache"
-            | "mesa_shader_cache_db"
-            | "fontconfig"
-            | "dconf"
-            | "pipewire"
-            | "pulse"
-            | "gstreamer-1.0"
-            | "flatpak"
-            | "paru"
-            | "yay"
-            | "nvidia"
-            | "radv_builtin_shaders"
-            | "logs"
-            | "crash"
-    )
-}
-
 pub fn is_installer_file(path: &Path) -> bool {
     let Ok(meta) = fs::symlink_metadata(path) else {
         return false;
@@ -179,7 +118,7 @@ pub fn remove_linux_trash_item(file_path: &Path, info_dir: &Path) -> Result<u64,
     Ok(freed)
 }
 
-fn collect_dir_children(dir_path: &Path, out: &mut Vec<PathBuf>) {
+pub(crate) fn collect_dir_children(dir_path: &Path, out: &mut Vec<PathBuf>) {
     if !dir_path.exists() || !dir_path.is_dir() {
         return;
     }
@@ -190,7 +129,7 @@ fn collect_dir_children(dir_path: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn collect_dir_children_filtered<F>(dir_path: &Path, out: &mut Vec<PathBuf>, predicate: F)
+pub(crate) fn collect_dir_children_filtered<F>(dir_path: &Path, out: &mut Vec<PathBuf>, predicate: F)
 where
     F: Fn(&Path, &str) -> bool,
 {
@@ -208,15 +147,6 @@ where
                 out.push(p);
             }
         }
-    }
-}
-
-fn recycle_bin_root(drive: &str) -> PathBuf {
-    let trimmed = drive.trim().trim_end_matches(['\\', '/']);
-    if trimmed.ends_with(':') {
-        PathBuf::from(format!("{}\\", trimmed)).join("$Recycle.Bin")
-    } else {
-        PathBuf::from(trimmed).join("$Recycle.Bin")
     }
 }
 
@@ -262,17 +192,13 @@ impl CleanupEnv {
             .filter(|p| !p.as_os_str().is_empty() && p.is_absolute())
             .unwrap_or_default();
 
-        let cache_dir = dirs::cache_dir().unwrap_or_else(|| match os.as_str() {
-            "macos" => home.join("Library/Caches"),
-            "windows" => home.join("AppData").join("Local"),
-            _ => home.join(".cache"),
-        });
-
-        let data_local_dir = dirs::data_local_dir().unwrap_or_else(|| match os.as_str() {
-            "macos" => home.join("Library/Application Support"),
-            "windows" => home.join("AppData").join("Local"),
-            _ => home.join(".local/share"),
-        });
+        let (default_cache, default_data) = match os.as_str() {
+            "macos" => crate::platform::macos_cleanup::default_cache_and_data_dirs(&home),
+            "windows" => crate::platform::windows_cleanup::default_cache_and_data_dirs(&home),
+            _ => crate::platform::linux_cleanup::default_cache_and_data_dirs(&home),
+        };
+        let cache_dir = dirs::cache_dir().unwrap_or(default_cache);
+        let data_local_dir = dirs::data_local_dir().unwrap_or(default_data);
 
         let downloads_dir = app.path().download_dir().ok().or_else(dirs::download_dir);
         let temp_dir = Some(std::env::temp_dir());
@@ -315,15 +241,9 @@ impl CleanupEnv {
     #[cfg(test)]
     pub fn for_test(os: &str, home: PathBuf) -> Self {
         let (cache_dir, data_local_dir) = match os {
-            "macos" => (
-                home.join("Library/Caches"),
-                home.join("Library/Application Support"),
-            ),
-            "windows" => (
-                home.join("AppData").join("Local"),
-                home.join("AppData").join("Local"),
-            ),
-            _ => (home.join(".cache"), home.join(".local/share")),
+            "macos" => crate::platform::macos_cleanup::default_cache_and_data_dirs(&home),
+            "windows" => crate::platform::windows_cleanup::default_cache_and_data_dirs(&home),
+            _ => crate::platform::linux_cleanup::default_cache_and_data_dirs(&home),
         };
         let cargo_home = home.join(".cargo");
         let gradle_home = home.join(".gradle");
@@ -557,316 +477,76 @@ pub fn collect_cleanup_targets_with_env(
         return out;
     }
 
-    let allow_protected_macos = env.os != "macos" || has_fda;
+    if id == "browser_caches" {
+        return discover_browser_caches(env, has_fda);
+    }
 
-    match id {
-        "trash" => match env.os.as_str() {
-            "macos" => {
-                if has_fda {
-                    collect_dir_children(&env.home.join(".Trash"), &mut out);
-                }
-            }
-            "windows" => {
-                for drive in &env.windows_drives {
-                    let recycle = recycle_bin_root(drive);
-                    if let Ok(sid_dirs) = fs::read_dir(&recycle) {
-                        for sid in sid_dirs.filter_map(Result::ok) {
-                            let is_real_dir = sid
-                                .file_type()
-                                .map(|ft| !ft.is_symlink() && ft.is_dir())
-                                .unwrap_or(false);
-                            if is_real_dir {
-                                collect_dir_children(&sid.path(), &mut out);
-                            }
-                        }
-                    }
-                }
-            }
-            _ => {
-                collect_dir_children(&env.data_local_dir.join("Trash/files"), &mut out);
-            }
-        },
-        "browser_caches" => {
-            out = discover_browser_caches(env, has_fda);
-        }
-        "caches" => {
-            let discovered_browsers = discover_browser_caches(env, has_fda);
-            let mut excluded_top_dirs: HashSet<OsString> = HashSet::new();
-            for browser_path in &discovered_browsers {
-                if let Ok(rel) = browser_path.strip_prefix(&env.cache_dir) {
-                    if let Some(first) = rel.components().next() {
-                        excluded_top_dirs.insert(first.as_os_str().to_os_string());
-                    }
-                }
-            }
-
-            match env.os.as_str() {
-                "macos" => {
-                    if has_fda {
-                        collect_dir_children_filtered(&env.cache_dir, &mut out, |p, name| {
-                            let top_excluded = p
-                                .file_name()
-                                .map(|n| excluded_top_dirs.contains(n))
-                                .unwrap_or(false);
-                            !top_excluded
-                                && !is_macos_protected_cache_name(name)
-                                && is_tree_older_than_hours(p, 24)
-                        });
-                    }
-                }
-                "windows" => {
-                    if let Some(tmp) = &env.temp_dir {
-                        collect_dir_children_filtered(tmp, &mut out, |p, _| {
-                            is_tree_older_than_hours(p, 24)
-                        });
-                    }
-                    collect_dir_children(
-                        &env.data_local_dir
-                            .join("Microsoft")
-                            .join("Windows")
-                            .join("INetCache"),
-                        &mut out,
-                    );
-                }
-                _ => {
-                    collect_dir_children_filtered(&env.cache_dir, &mut out, |p, name| {
-                        let top_excluded = p
-                            .file_name()
-                            .map(|n| excluded_top_dirs.contains(n))
-                            .unwrap_or(false);
-                        !top_excluded
-                            && !is_linux_protected_cache_name(name)
-                            && is_tree_older_than_hours(p, 24)
-                    });
-
-                    let flatpak_apps = env.home.join(".var/app");
-                    if let Ok(apps) = fs::read_dir(&flatpak_apps) {
-                        for app_entry in apps.filter_map(Result::ok) {
-                            let is_real_dir = app_entry
-                                .file_type()
-                                .map(|ft| !ft.is_symlink() && ft.is_dir())
-                                .unwrap_or(false);
-                            if !is_real_dir {
-                                continue;
-                            }
-                            let app_cache = app_entry.path().join("cache");
-                            collect_dir_children_filtered(&app_cache, &mut out, |p, name| {
-                                !is_linux_protected_cache_name(name)
-                                    && is_tree_older_than_hours(p, 24)
-                            });
-                        }
-                    }
+    let mut excluded_browsers: HashSet<OsString> = HashSet::new();
+    if id == "caches" {
+        for browser_path in discover_browser_caches(env, has_fda) {
+            if let Ok(rel) = browser_path.strip_prefix(&env.cache_dir) {
+                if let Some(first) = rel.components().next() {
+                    excluded_browsers.insert(first.as_os_str().to_os_string());
                 }
             }
         }
-        "gpu_shader_caches" => match env.os.as_str() {
-            "windows" => {
-                for dir in [
-                    env.data_local_dir.join("D3DSCache"),
-                    env.data_local_dir.join("NVIDIA").join("DXCache"),
-                    env.data_local_dir.join("NVIDIA").join("GLCache"),
-                    env.data_local_dir.join("AMD").join("DxCache"),
-                    env.data_local_dir.join("Steam").join("htmlcache").join("Cache"),
-                ] {
-                    collect_dir_children(&dir, &mut out);
-                }
-            }
-            "macos" => {
-                if has_fda {
-                    collect_dir_children(&env.cache_dir.join("com.valvesoftware.steam"), &mut out);
-                    collect_dir_children(
-                        &env.home
-                            .join("Library/Application Support/Steam/steamapps/shadercache"),
-                        &mut out,
-                    );
-                }
-            }
-            _ => {
-                for dir in [
-                    env.cache_dir.join("mesa_shader_cache"),
-                    env.cache_dir.join("mesa_shader_cache_db"),
-                    env.cache_dir.join("nvidia").join("GLCache"),
-                    env.cache_dir.join("radv_builtin_shaders"),
-                    env.data_local_dir
-                        .join("Steam")
-                        .join("steamapps")
-                        .join("shadercache"),
-                ] {
-                    collect_dir_children(&dir, &mut out);
-                }
-            }
-        },
-        "dev_caches" => {
-            collect_dir_children(&env.cargo_home.join("registry/cache"), &mut out);
-            collect_dir_children(&env.gradle_home.join("caches"), &mut out);
-            collect_dir_children(&env.maven_repo, &mut out);
+    }
 
-            if let Some(nuget) = &env.nuget_cache {
-                collect_dir_children(nuget, &mut out);
-            } else {
-                collect_dir_children(&env.home.join(".nuget").join("packages"), &mut out);
-            }
+    // Shared cross-platform developer & package caches
+    if id == "dev_caches" {
+        collect_dir_children(&env.cargo_home.join("registry/cache"), &mut out);
+        collect_dir_children(&env.gradle_home.join("caches"), &mut out);
+        collect_dir_children(&env.maven_repo, &mut out);
 
-            if let Some(npm) = &env.npm_cache {
-                collect_dir_children(npm, &mut out);
-            } else {
-                collect_dir_children(&env.home.join(".npm/_cacache"), &mut out);
-                collect_dir_children(&env.home.join(".npm/_logs"), &mut out);
-                if env.os == "windows" {
-                    collect_dir_children(&env.data_local_dir.join("npm-cache"), &mut out);
-                }
-            }
-
-            collect_dir_children(&env.home.join(".bun/install/cache"), &mut out);
-
-            match env.os.as_str() {
-                "windows" => {
-                    collect_dir_children(&env.data_local_dir.join("pnpm-cache"), &mut out);
-                    collect_dir_children(&env.data_local_dir.join("Composer"), &mut out);
-                }
-                "macos" => {
-                    if has_fda {
-                        collect_dir_children(&env.cache_dir.join("pnpm"), &mut out);
-                        collect_dir_children(&env.cache_dir.join("composer"), &mut out);
-                    }
-                }
-                _ => {
-                    collect_dir_children(&env.cache_dir.join("pnpm"), &mut out);
-                    collect_dir_children(&env.cache_dir.join("composer"), &mut out);
-                }
-            }
-
-            if let Some(go) = &env.go_cache {
-                collect_dir_children(go, &mut out);
-            } else if env.os != "macos" || has_fda {
-                collect_dir_children(&env.cache_dir.join("go-build"), &mut out);
-            }
-
-            if env.os == "macos" && has_fda {
-                collect_dir_children(
-                    &env.home.join("Library/Developer/Xcode/DerivedData"),
-                    &mut out,
-                );
-                collect_dir_children(&env.cache_dir.join("CocoaPods"), &mut out);
-            }
+        if let Some(nuget) = &env.nuget_cache {
+            collect_dir_children(nuget, &mut out);
+        } else {
+            collect_dir_children(&env.home.join(".nuget").join("packages"), &mut out);
         }
-        "package_caches" => {
-            if let Some(pip) = &env.pip_cache {
-                collect_dir_children(pip, &mut out);
-            } else {
-                match env.os.as_str() {
-                    "macos" => {
-                        collect_dir_children(&env.home.join(".cache/pip"), &mut out);
-                        if has_fda {
-                            collect_dir_children(&env.cache_dir.join("pip"), &mut out);
-                        }
-                    }
-                    "windows" => {
-                        collect_dir_children(
-                            &env.data_local_dir.join("pip").join("cache"),
-                            &mut out,
-                        );
-                    }
-                    _ => {
-                        collect_dir_children(&env.cache_dir.join("pip"), &mut out);
-                    }
-                }
-            }
 
-            if let Some(yarn) = &env.yarn_cache {
-                collect_dir_children(yarn, &mut out);
-            } else {
-                match env.os.as_str() {
-                    "macos" => {
-                        if has_fda {
-                            collect_dir_children(&env.cache_dir.join("Yarn"), &mut out);
-                        }
-                    }
-                    "windows" => {
-                        collect_dir_children(
-                            &env.data_local_dir.join("Yarn").join("Cache"),
-                            &mut out,
-                        );
-                    }
-                    _ => {
-                        collect_dir_children(&env.cache_dir.join("yarn"), &mut out);
-                        collect_dir_children(&env.cache_dir.join("paru"), &mut out);
-                        collect_dir_children(&env.cache_dir.join("yay"), &mut out);
-                    }
-                }
-            }
+        if let Some(npm) = &env.npm_cache {
+            collect_dir_children(npm, &mut out);
+        } else {
+            collect_dir_children(&env.home.join(".npm/_cacache"), &mut out);
+            collect_dir_children(&env.home.join(".npm/_logs"), &mut out);
+        }
 
-            if env.os == "macos" {
-                if let Some(brew) = &env.brew_cache {
-                    collect_dir_children(brew, &mut out);
-                } else if has_fda {
-                    collect_dir_children(&env.cache_dir.join("Homebrew"), &mut out);
-                }
-            }
+        collect_dir_children(&env.home.join(".bun/install/cache"), &mut out);
+
+        if let Some(go) = &env.go_cache {
+            collect_dir_children(go, &mut out);
         }
-        "thumbnail_caches" => match env.os.as_str() {
-            "linux" => {
-                collect_dir_children(&env.cache_dir.join("thumbnails"), &mut out);
-            }
-            "windows" => {
-                collect_dir_children_filtered(
-                    &env.data_local_dir
-                        .join("Microsoft")
-                        .join("Windows")
-                        .join("Explorer"),
-                    &mut out,
-                    |p, _| is_windows_thumbcache_file(p),
-                );
-            }
-            _ => {}
-        },
-        "system_logs" => match env.os.as_str() {
-            "macos" => {
-                if has_fda {
-                    collect_dir_children_filtered(
-                        &env.home.join("Library/Logs"),
-                        &mut out,
-                        |p, name| {
-                            name != "DiagnosticReports" && is_tree_older_than_hours(p, 24)
-                        },
-                    );
-                }
-            }
-            "windows" => {
-                let wer = env
-                    .data_local_dir
-                    .join("Microsoft")
-                    .join("Windows")
-                    .join("WER");
-                collect_dir_children(&wer.join("ReportArchive"), &mut out);
-                collect_dir_children(&wer.join("ReportQueue"), &mut out);
-            }
-            _ => {
-                collect_dir_children(&env.cache_dir.join("logs"), &mut out);
-            }
-        },
-        "crash_reports" => match env.os.as_str() {
-            "macos" => {
-                if has_fda {
-                    collect_dir_children(
-                        &env.home.join("Library/Logs/DiagnosticReports"),
-                        &mut out,
-                    );
-                }
-            }
-            "windows" => {
-                collect_dir_children(&env.data_local_dir.join("CrashDumps"), &mut out);
-            }
-            _ => {
-                collect_dir_children(&env.cache_dir.join("crash"), &mut out);
-            }
-        },
-        "downloads" if allow_protected_macos => {
-            if let Some(dl) = &env.downloads_dir {
-                collect_dir_children_filtered(dl, &mut out, |p, _| is_installer_file(p));
-            }
+    } else if id == "package_caches" {
+        if let Some(pip) = &env.pip_cache {
+            collect_dir_children(pip, &mut out);
         }
-        _ => {}
+        if let Some(yarn) = &env.yarn_cache {
+            collect_dir_children(yarn, &mut out);
+        }
+    }
+
+    match env.os.as_str() {
+        "macos" => crate::platform::macos_cleanup::collect_targets(
+            env,
+            id,
+            has_fda,
+            &excluded_browsers,
+            &mut out,
+        ),
+        "windows" => crate::platform::windows_cleanup::collect_targets(
+            env,
+            id,
+            has_fda,
+            &excluded_browsers,
+            &mut out,
+        ),
+        _ => crate::platform::linux_cleanup::collect_targets(
+            env,
+            id,
+            has_fda,
+            &excluded_browsers,
+            &mut out,
+        ),
     }
 
     out

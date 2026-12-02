@@ -1,349 +1,6 @@
-mod bulk;
-
-use crate::models::{CleanupResult, SystemDrive, UserFolder};
-use crate::services::scanner::{compute_physical_size, RawDirEntries, SeenInodes};
 use std::fs;
-use std::os::macos::fs::MetadataExt as MacosMetadataExt;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use tauri::Manager;
 
-pub fn has_full_disk_access() -> bool {
-    let path = Path::new("/Library/Application Support/com.apple.TCC/TCC.db");
-    match fs::File::open(path) {
-        Ok(_) => true,
-        Err(err) => err.kind() != std::io::ErrorKind::PermissionDenied,
-    }
-}
-
-pub fn request_full_disk_access(app: &tauri::AppHandle) -> Result<(), String> {
-    use tauri_plugin_opener::OpenerExt;
-    let url = "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles";
-    app.opener()
-        .open_url(url, None::<String>)
-        .map_err(|e| e.to_string())
-}
-
-pub fn open_in_terminal(dir_path: &str) -> Result<(), String> {
-    std::process::Command::new("open")
-        .args(["-a", "Terminal", dir_path])
-        .spawn()
-        .map_err(|e| format!("Failed to open Terminal: {}", e))?;
-    Ok(())
-}
-
-pub fn reveal_in_folder(target_path: &str) -> Result<(), String> {
-    std::process::Command::new("open")
-        .args(["-R", target_path])
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    Ok(())
-}
-
-pub fn get_disk_smart_status(mount_point: &str) -> String {
-    if mount_point.is_empty() {
-        return "Unknown".to_string();
-    }
-    let output = std::process::Command::new("diskutil")
-        .args(["info", mount_point])
-        .output();
-
-    if let Ok(out) = output {
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        for line in stdout.lines() {
-            if line.contains("SMART Status:") {
-                let parts: Vec<&str> = line.split(':').collect();
-                if parts.len() > 1 {
-                    return parts[1].trim().to_string();
-                }
-            }
-        }
-    }
-    "Unknown".to_string()
-}
-
-pub fn is_dir_size_parallel_excluded(path_str: &str) -> bool {
-    matches!(path_str, "/System/Volumes" | "/Volumes" | "/dev" | "/.vol")
-}
-
-pub fn should_skip_size_check(path: &str) -> bool {
-    let path_buf = PathBuf::from(path);
-    if let Some(home_path) = dirs::home_dir() {
-        let path_buf = path_buf.canonicalize().unwrap_or(path_buf);
-        let home_path = home_path.canonicalize().unwrap_or(home_path);
-
-        let library_dir = home_path.join("Library");
-        let library_dir = library_dir.canonicalize().unwrap_or(library_dir);
-        if path_buf.starts_with(&library_dir) || path_buf == library_dir {
-            return true;
-        }
-    }
-    !has_full_disk_access() && is_tcc_protected_folder(path)
-}
-
-pub fn is_tcc_protected_folder(path: &str) -> bool {
-    let path_buf = PathBuf::from(path);
-    if let Ok(home) = std::env::var("HOME") {
-        let home_path = PathBuf::from(home);
-        let protected_subdirs = [
-            "Desktop",
-            "Documents",
-            "Downloads",
-            "Pictures",
-            "Movies",
-            "Music",
-            "Library",
-        ];
-        protected_subdirs.iter().any(|subdir| {
-            let p = home_path.join(subdir);
-            path_buf.starts_with(&p) || path_buf == p
-        })
-    } else {
-        false
-    }
-}
-
-pub fn get_user_folders(app: &tauri::AppHandle) -> Vec<UserFolder> {
-    let mut standard_paths = Vec::new();
-    standard_paths.push(("Applications".to_string(), PathBuf::from("/Applications")));
-
-    let has_fda = has_full_disk_access();
-    if has_fda {
-        if let Ok(p) = app.path().document_dir() {
-            standard_paths.push(("Documents".to_string(), p));
-        }
-        if let Ok(p) = app.path().download_dir() {
-            standard_paths.push(("Downloads".to_string(), p));
-        }
-        if let Ok(p) = app.path().desktop_dir() {
-            standard_paths.push(("Desktop".to_string(), p));
-        }
-        if let Ok(p) = app.path().picture_dir() {
-            standard_paths.push(("Pictures".to_string(), p));
-        }
-        if let Ok(p) = app.path().video_dir() {
-            standard_paths.push(("Movies".to_string(), p));
-        }
-        if let Ok(p) = app.path().audio_dir() {
-            standard_paths.push(("Music".to_string(), p));
-        }
-    } else if let Ok(home) = std::env::var("HOME") {
-        let home = PathBuf::from(home);
-        for (label, dir_name) in &[
-            ("Documents", "Documents"),
-            ("Downloads", "Downloads"),
-            ("Desktop", "Desktop"),
-            ("Pictures", "Pictures"),
-            ("Movies", "Movies"),
-            ("Music", "Music"),
-        ] {
-            let p = home.join(dir_name);
-            if p.exists() && p.is_dir() {
-                standard_paths.push((label.to_string(), p));
-            }
-        }
-    }
-
-    crate::services::disk::assemble_user_folders(standard_paths)
-}
-
-pub fn toggle_autostart(app_name: &str, enabled: bool) -> Result<(), String> {
-    if let Some(home) = dirs::home_dir() {
-        let plist_dir = home.join("Library/LaunchAgents");
-        let plist_path = plist_dir.join(format!("com.{}.app.plist", app_name.to_lowercase()));
-
-        if enabled {
-            if !plist_dir.exists() {
-                fs::create_dir_all(&plist_dir).map_err(|e| e.to_string())?;
-            }
-            let exe_path = std::env::current_exe()
-                .map_err(|e| e.to_string())?
-                .to_string_lossy()
-                .into_owned();
-
-            let plist_content = format!(
-                r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key>
-    <string>com.{}.app</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>{}</string>
-        <string>--tray</string>
-    </array>
-    <key>RunAtLoad</key>
-    <true/>
-</dict>
-</plist>"#,
-                app_name.to_lowercase(),
-                exe_path
-            );
-            fs::write(&plist_path, plist_content).map_err(|e| e.to_string())?;
-        } else if plist_path.exists() {
-            fs::remove_file(plist_path).map_err(|e| e.to_string())?;
-        }
-    }
-    Ok(())
-}
-
-// ─── Scanner & Filesystem Implementations ────────────────────────────────────
-
-pub fn set_low_thread_priority() {
-    unsafe {
-        libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0);
-    }
-}
-
-pub fn file_physical_size(_path: &Path, meta: &fs::Metadata) -> u64 {
-    const SF_DATALESS: u32 = 0x4000_0000;
-    let alloc = meta.blocks().saturating_mul(512);
-    let is_dataless = (meta.st_flags() & SF_DATALESS) != 0;
-    compute_physical_size(alloc, meta.len(), is_dataless)
-}
-
-pub fn should_skip_child_dir(parent_dir: &Path, entry_name: &str) -> bool {
-    if parent_dir == Path::new("/") {
-        return matches!(entry_name, "Volumes" | "dev" | "proc" | "sys" | ".vol");
-    }
-    if parent_dir == Path::new("/System") && entry_name == "Volumes" {
-        return true;
-    }
-
-    let is_photos_bundle =
-        entry_name.ends_with(".photoslibrary") || entry_name.ends_with(".photolibrary");
-    if is_photos_bundle && !has_full_disk_access() {
-        return true;
-    }
-
-    if matches!(
-        entry_name,
-        "Desktop" | "Documents" | "Downloads" | "Pictures" | "Movies" | "Music" | "Library" | ".Trash"
-    ) {
-        if let Some(home_path) = dirs::home_dir() {
-            if parent_dir == home_path && !has_full_disk_access() {
-                return true;
-            }
-        }
-    }
-
-    false
-}
-
-pub fn should_skip_special_entry(_meta: &fs::Metadata) -> bool {
-    false
-}
-
-pub fn dir_device_id(_path: &Path) -> Option<u64> {
-    None
-}
-
-pub fn is_same_device(_path: &Path, _root_dev: Option<u64>) -> bool {
-    true
-}
-
-pub fn try_hardlink_id(_path: &Path, meta: &fs::Metadata) -> Option<(u64, u64)> {
-    if meta.nlink() > 1 {
-        Some((meta.dev(), meta.ino()))
-    } else {
-        None
-    }
-}
-
-pub fn format_joined_path(parts: Vec<String>) -> String {
-    let mut result = String::new();
-    for (i, part) in parts.iter().enumerate() {
-        if i == 0 {
-            result.push_str(part);
-        } else {
-            if !result.ends_with('/') {
-                result.push('/');
-            }
-            result.push_str(part);
-        }
-    }
-    result
-}
-
-pub fn try_read_dir_bulk(dir_path: &Path, seen: &SeenInodes) -> Option<RawDirEntries> {
-    bulk::read_dir_bulk(dir_path, seen).ok()
-}
-
-pub fn try_read_dir_size_only_bulk(
-    dir_path: &Path,
-    seen: &SeenInodes,
-) -> Option<(u64, Vec<PathBuf>, usize)> {
-    bulk::read_dir_size_only_bulk(dir_path, seen).ok()
-}
-
-// ─── Cleanup, Search, Disk, Notifications & Tray Implementations ─────────────
-
-pub fn remove_symlink_path(path: &Path) -> Result<(), String> {
-    fs::remove_file(path)
-        .map_err(|e| format!("Failed to remove symlink {}: {}", path.display(), e))
-}
-
-pub fn collect_windows_drives(system_drive: &str) -> Vec<String> {
-    vec![system_drive.to_string()]
-}
-
-pub fn try_empty_native_trash(
-    _app: &tauri::AppHandle,
-    _id: &str,
-    _targets: &[PathBuf],
-) -> Option<Result<CleanupResult, String>> {
-    None
-}
-
-pub fn collect_system_search_roots(targets: &mut Vec<PathBuf>) {
-    targets.push(PathBuf::from("/Applications"));
-}
-
-pub fn is_root_mount(normalized: &str) -> bool {
-    normalized == "/"
-}
-
-pub fn collect_extra_removable_drives(_drives: &mut Vec<SystemDrive>) {}
-
-#[cfg(debug_assertions)]
-fn escape_applescript(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('"', "\\\"")
-}
-
-pub fn send_notification(summary: &str, body: &str) {
-    #[cfg(debug_assertions)]
-    {
-        let script = format!(
-            "display notification \"{}\" with title \"{}\"",
-            escape_applescript(body),
-            escape_applescript(summary)
-        );
-        let _ = std::process::Command::new("osascript")
-            .arg("-e")
-            .arg(script)
-            .output();
-    }
-
-    #[cfg(not(debug_assertions))]
-    {
-        let _ = notify_rust::set_application("com.hyperdisk");
-        let _ = notify_rust::Notification::new()
-            .summary(summary)
-            .body(body)
-            .show();
-    }
-}
-
-pub fn configure_tray_icon(
-    tray_builder: tauri::tray::TrayIconBuilder<tauri::Wry>,
-    _app: &tauri::App,
-) -> tauri::tray::TrayIconBuilder<tauri::Wry> {
-    let tray_icon = tauri::include_image!("icons/tray-icon.png");
-    tray_builder.icon_templated(tray_icon)
-}
-
-/// Reads CFBundleIdentifier and icon file/name hint from a bundle's Info.plist in one pass.
 fn read_bundle_metadata(app_path: &Path) -> (String, Option<String>) {
     let plist = app_path.join("Contents/Info.plist");
     if !plist.exists() {
@@ -432,7 +89,7 @@ fn extract_app_icon_data_url(app_path: &Path, icon_hint: Option<&str>) -> Option
     mtime_secs.hash(&mut hasher);
     let cache_key = hasher.finish();
 
-    let cache_dir = super::app_icon_cache_dir();
+    let cache_dir = crate::platform::app_icon_cache_dir();
     let cached_png = cache_dir.join(format!("{:016x}.png", cache_key));
 
     if !cached_png.is_file() {
@@ -456,7 +113,10 @@ fn extract_app_icon_data_url(app_path: &Path, icon_hint: Option<&str>) -> Option
     if png_bytes.is_empty() {
         return None;
     }
-    Some(format!("data:image/png;base64,{}", super::encode_base64(&png_bytes)))
+    Some(format!(
+        "data:image/png;base64,{}",
+        crate::platform::encode_base64(&png_bytes)
+    ))
 }
 
 fn collect_app_bundles(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
@@ -565,7 +225,7 @@ pub fn collect_installed_apps(_app: &tauri::AppHandle) -> Vec<crate::models::Ins
         ("Saved State", library.join("Saved Application State")),
     ];
 
-    let has_fda = has_full_disk_access();
+    let has_fda = super::has_full_disk_access();
     let lib_entries: Vec<(&str, String, String, PathBuf)> = if has_fda {
         lib_roots
             .iter()
@@ -845,3 +505,4 @@ pub fn check_app_remove_safety(
         running_processes,
     }
 }
+

@@ -110,7 +110,7 @@ pnpm build
 pnpm lint
 
 # Run backend Rust test suite
-cargo test --manifest-path src-tauri/Cargo.toml
+cargo test --manifest-path core/Cargo.toml
 ```
 
 ---
@@ -118,7 +118,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 ## Contributing
 
 1. Fork the repository and create a feature branch.
-2. Run `pnpm build`, `pnpm lint`, and `cargo test --manifest-path src-tauri/Cargo.toml` before submitting changes.
+2. Run `pnpm build`, `pnpm lint`, and `cargo test --manifest-path core/Cargo.toml` before submitting changes.
 3. Open a pull request with a clear summary, or report bugs via [GitHub Issues](https://github.com/sadid56/HyperDisk/issues).
 
 ---

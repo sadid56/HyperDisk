@@ -10,10 +10,10 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "check": "tsc --noEmit",
-    "lint": "tsc --noEmit && cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets",
-    "tauri": "tauri",
-    "tauri:dev": "tauri dev",
-    "tauri:build": "tauri build"
+    "lint": "tsc --noEmit && cargo clippy --manifest-path core/Cargo.toml --all-targets",
+    "tauri": "cd core && ../node_modules/.bin/tauri",
+    "tauri:dev": "cd core && ../node_modules/.bin/tauri dev",
+    "tauri:build": "cd core && ../node_modules/.bin/tauri build"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.108.4",

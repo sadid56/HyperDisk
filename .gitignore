@@ -3,8 +3,8 @@ node_modules/
 .pnpm-store/
 
 # Rust / Tauri build outputs
-src-tauri/target/
-src-tauri/gen/
+core/target/
+core/gen/
 
 # Vite / Frontend build outputs
 dist/

@@ -60,7 +60,7 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
+          workspaces: core
 
       - name: Install Linux Build Dependencies
         if: matrix.platform == 'ubuntu-22.04'
@@ -75,10 +75,10 @@ jobs:
         run: pnpm build
 
       - name: Lint Rust backend
-        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets
+        run: cargo clippy --manifest-path core/Cargo.toml --all-targets
 
       - name: Run native Rust tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        run: cargo test --manifest-path core/Cargo.toml
 
   prepare-release:
     needs: qa-test
@@ -249,7 +249,7 @@ jobs:
             pkg.version = version;
             fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
 
-            const conf = JSON.parse(fs.readFileSync("src-tauri/tauri.conf.json", "utf8"));
+            const conf = JSON.parse(fs.readFileSync("core/tauri.conf.json", "utf8"));
             conf.version = version;
             if (hasSigningKey) {
               const publicKey = (process.env.UPDATER_PUBLIC_KEY || "").trim();
@@ -261,11 +261,11 @@ jobs:
               conf.bundle = conf.bundle || {};
               conf.bundle.createUpdaterArtifacts = true;
             }
-            fs.writeFileSync("src-tauri/tauri.conf.json", JSON.stringify(conf, null, 2) + "\n");
+            fs.writeFileSync("core/tauri.conf.json", JSON.stringify(conf, null, 2) + "\n");
 
-            let toml = fs.readFileSync("src-tauri/Cargo.toml", "utf8");
+            let toml = fs.readFileSync("core/Cargo.toml", "utf8");
             toml = toml.replace(/^version = ".*"/m, `version = "${version}"`);
-            fs.writeFileSync("src-tauri/Cargo.toml", toml);
+            fs.writeFileSync("core/Cargo.toml", toml);
           '
 
           echo "All config files synced to version $VERSION"
@@ -283,7 +283,7 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
+          workspaces: core
 
       - name: Install Linux Build Dependencies
         if: matrix.platform == 'ubuntu-22.04'
@@ -298,8 +298,8 @@ jobs:
         if: matrix.platform == 'macos-15-intel'
         run: |
           pnpm build
-          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets
-          cargo test --manifest-path src-tauri/Cargo.toml
+          cargo clippy --manifest-path core/Cargo.toml --all-targets
+          cargo test --manifest-path core/Cargo.toml
 
       - name: Build & Publish Release Artifacts
         uses: tauri-apps/tauri-action@v0
@@ -308,6 +308,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
+          projectPath: core
           tagName: ${{ needs.prepare-release.outputs.tag }}
           releaseName: "HyperDisk ${{ needs.prepare-release.outputs.tag }}"
           releaseBody: "Official HyperDisk Production Release for Linux, Windows, and macOS."

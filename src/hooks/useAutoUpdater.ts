@@ -91,7 +91,7 @@ function pickPlatformReleaseAsset(assets: GitHubAsset[] | undefined): GitHubAsse
   return best;
 }
 
-import tauriConfig from "../../src-tauri/tauri.conf.json";
+import tauriConfig from "../../core/tauri.conf.json";
 
 const signedUpdatesEnabled = Boolean(tauriConfig.plugins.updater.pubkey);
 const normalizeVersion = (v: string): string => v.trim().replace(/^v/i, "");

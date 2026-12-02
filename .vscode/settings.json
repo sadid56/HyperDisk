@@ -1,5 +1,5 @@
 {
-  "rust-analyzer.linkedProjects": ["./src-tauri/Cargo.toml"],
+  "rust-analyzer.linkedProjects": ["./core/Cargo.toml"],
   "rust-analyzer.cargo.buildScripts.enable": true,
   "tailwindCSS.experimental.configFile": "src/index.css",
   "tailwindCSS.includeLanguages": {

@@ -15,6 +15,13 @@ use macos as os;
 #[cfg(target_os = "windows")]
 use windows as os;
 
+#[path = "macos/cleanup.rs"]
+pub mod macos_cleanup;
+#[path = "windows/cleanup.rs"]
+pub mod windows_cleanup;
+#[path = "linux/cleanup.rs"]
+pub mod linux_cleanup;
+
 pub fn has_full_disk_access() -> bool {
     os::has_full_disk_access()
 }
@@ -154,6 +161,29 @@ pub fn check_app_remove_safety(
     bundle_id: &str,
 ) -> crate::models::RemoveSafetyReport {
     os::check_app_remove_safety(paths, app_name, bundle_id)
+}
+
+pub fn apply_downloaded_update_and_restart(
+    app: &tauri::AppHandle,
+    installer_path: &str,
+) -> Result<(), String> {
+    let path = Path::new(installer_path);
+    if !path.is_file() {
+        return Err("Downloaded update package not found.".to_string());
+    }
+    os::apply_downloaded_update_and_restart(app, installer_path)
+}
+
+pub fn init_process_env() {
+    os::init_process_env();
+}
+
+pub fn is_platform_pseudo_filesystem(normalized: &str) -> bool {
+    os::is_platform_pseudo_filesystem(normalized)
+}
+
+pub fn is_system_volume(mount: &str) -> bool {
+    os::is_system_volume(mount)
 }
 
 /// Encodes raw bytes to standard base64 without adding an external crate.

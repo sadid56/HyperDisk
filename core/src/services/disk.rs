@@ -65,27 +65,7 @@ fn is_pseudo_filesystem(file_system: &str) -> bool {
         return true;
     }
 
-    #[cfg(target_os = "linux")]
-    {
-        if let Ok(contents) = fs::read_to_string("/proc/filesystems") {
-            for line in contents.lines() {
-                let mut parts = line.split_whitespace();
-                if let (Some(tag), Some(fs_name)) = (parts.next(), parts.next()) {
-                    if tag == "nodev"
-                        && fs_name.eq_ignore_ascii_case(&normalized)
-                        && !matches!(
-                            normalized.as_str(),
-                            "btrfs" | "zfs" | "fuse" | "fuseblk" | "nfs" | "nfs4" | "cifs" | "smb3" | "sshfs" | "9p"
-                        )
-                    {
-                        return true;
-                    }
-                }
-            }
-        }
-    }
-
-    false
+    crate::platform::is_platform_pseudo_filesystem(&normalized)
 }
 
 fn is_external_mount(path: &str) -> bool {
@@ -203,10 +183,7 @@ pub fn get_disk_space(target_path: &str) -> Option<DiskSpaceInfo> {
 }
 
 fn is_system_volume(mount: &str) -> bool {
-    #[cfg(windows)]
-    { std::env::var("SystemDrive").is_ok_and(|drive| drive.eq_ignore_ascii_case(mount.trim_end_matches(['/', '\\']))) }
-    #[cfg(not(windows))]
-    { mount == "/" }
+    crate::platform::is_system_volume(mount)
 }
 
 pub fn get_system_drives() -> Vec<SystemDrive> {
