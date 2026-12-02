@@ -51,6 +51,12 @@ export interface DirectoryEntry {
   size: number;
 }
 
+export interface PagedCleanupDetails {
+  items: DirectoryEntry[];
+  total: number;
+  hasMore: boolean;
+}
+
 export interface ProgressPayload {
   scanId?: string;
   path: string;

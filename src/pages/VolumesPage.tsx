@@ -126,16 +126,7 @@ export const VolumesPage: React.FC<VolumesPageProps> = React.memo(
   ({ drives, isScanning, onScanPath }) => {
     return (
       <div className='flex-1 overflow-y-auto p-6 select-none scrollbar-none animate-in fade-in duration-300'>
-        <div className='max-w-5xl mx-auto space-y-6'>
-          <div className='flex items-center justify-between border-b border-surface-border pb-4'>
-            <div>
-              <h2 className='text-lg font-semibold text-text-primary'>Local Volumes</h2>
-              <p className='text-xs text-text-secondary mt-0.5'>
-                Select a local storage volume or removable disk to scan storage distribution.
-              </p>
-            </div>
-          </div>
-
+        <div className='max-w-5xl mx-auto space-y-5'>
           <div className='grid grid-cols-1 gap-4'>
             {drives.length === 0 ? (
               <div className='rounded-xl border border-dashed border-surface-border p-12 flex flex-col items-center justify-center gap-3 bg-surface'>

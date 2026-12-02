@@ -32,7 +32,6 @@ use tauri::{Emitter, Manager};
 
 pub(super) const MAX_FILE_SCAN_DEPTH: u32 = 16;
 const PROGRESS_THROTTLE_MS: u64 = 80;
-pub(super) const DETAILS_LIMIT: usize = 100;
 
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]

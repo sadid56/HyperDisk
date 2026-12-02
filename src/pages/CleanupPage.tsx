@@ -1,9 +1,26 @@
-import React, { useState, useCallback, useEffect } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Trash2, HardDrive, AlertCircle, Sparkles, Cpu, Folder, File, FileText, Package, Image, ShieldAlert, Globe, Download } from "lucide-react";
+import React, { useState, useCallback, useEffect, useMemo } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  Trash2,
+  HardDrive,
+  AlertCircle,
+  Sparkles,
+  Cpu,
+  FileText,
+  Package,
+  Image,
+  ShieldAlert,
+  Globe,
+  Download,
+  Search,
+  RefreshCw,
+  ChevronsUpDown,
+  ChevronsDownUp,
+} from "lucide-react";
 import { formatBytes } from "../utils/formatters";
 import { Button } from "../components/ui/Button";
-import { CleanupSuggestion, CleanupResult, DirectoryEntry } from "../types";
+import { Input } from "../components/ui/Input";
+import { CleanupSuggestion, CleanupResult } from "../types";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { showToast } from "../providers/ToastProvider";
@@ -12,12 +29,7 @@ import { Tabs } from "../components/ui/Tabs";
 import { FdaNoticeBanner } from "../components/common/FdaNoticeBanner";
 import { CleanupItemCard } from "../features/cleanup/CleanupItemCard";
 import { DevBloatPanel } from "../features/cleanup/DevBloatPanel";
-import { Skeleton } from "../components/ui/Skeleton";
-import {
-  CleanupHeaderStatsSkeleton,
-  CleanupListSkeleton,
-  CleanupDetailsSkeleton,
-} from "../features/cleanup/CleanupSkeleton";
+import { CleanupListSkeleton } from "../features/cleanup/CleanupSkeleton";
 
 const EmptyState = ({ message }: { message: string }) => (
   <div className='rounded-xl border border-dashed border-surface-border p-12 flex flex-col items-center justify-center gap-2.5 bg-surface select-none'>
@@ -43,25 +55,20 @@ interface CleanupProgress {
 export const CleanupPage: React.FC<CleanupPageProps> = ({ cleanupSuggestions, loading, onRefresh }) => {
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<"system" | "dev">("system");
+  const [searchTerm, setSearchTerm] = useState<string>("");
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [cleaningId, setCleaningId] = useState<string | null>(null);
   const [cleaningLabel, setCleaningLabel] = useState<string>("");
   const [deletingSingleName, setDeletingSingleName] = useState<string | null>(null);
   const [cleanupProgress, setCleanupProgress] = useState<CleanupProgress | null>(null);
   const [confirmTarget, setConfirmTarget] = useState<{ id: string; title: string } | null>(null);
-  const [detailsTarget, setDetailsTarget] = useState<{ id: string; title: string } | null>(null);
-  const [individualDeleteTarget, setIndividualDeleteTarget] = useState<{ path: string; name: string } | null>(null);
+  const [individualDeleteTarget, setIndividualDeleteTarget] = useState<{
+    path: string;
+    name: string;
+    categoryId: string;
+  } | null>(null);
 
   const isBusy = cleaningId !== null || deletingSingleName !== null;
-
-  const detailsQuery = useQuery({
-    queryKey: ["cleanup-details", detailsTarget?.id],
-    queryFn: () => invoke<DirectoryEntry[]>("fetch_cleanup_details", { id: detailsTarget!.id }),
-    enabled: Boolean(detailsTarget?.id),
-    staleTime: 15_000,
-  });
-
-  const detailsList = detailsQuery.data ?? [];
-  const loadingDetails = detailsQuery.isPending || detailsQuery.isFetching;
 
   useEffect(() => {
     const unlistenPromise = listen<CleanupProgress>("cleanup-progress", (event) => {
@@ -82,9 +89,6 @@ export const CleanupPage: React.FC<CleanupPageProps> = ({ cleanupSuggestions, lo
         description: `Removed ${res.deletedCount} items (${formatBytes(res.freedBytes)} freed)${skippedSuffix}.`,
         type: "success",
       });
-      if (detailsTarget?.id === vars.id) {
-        setDetailsTarget(null);
-      }
       queryClient.invalidateQueries({ queryKey: ["cleanup-details", vars.id] });
       queryClient.invalidateQueries({ queryKey: ["system-drives"] });
       onRefresh();
@@ -112,15 +116,28 @@ export const CleanupPage: React.FC<CleanupPageProps> = ({ cleanupSuggestions, lo
     cleanupMutation.mutate({ id, title });
   };
 
-  const handleOpenDetails = (id: string, title: string) => {
-    setDetailsTarget({ id, title });
-  };
-
-  const handleIndividualDelete = useCallback((path: string, name: string) => {
-    setIndividualDeleteTarget({ path, name });
+  const handleIndividualDelete = useCallback((path: string, name: string, categoryId: string) => {
+    setIndividualDeleteTarget({ path, name, categoryId });
   }, []);
 
-  const getIcon = (id: string) => {
+  const handleRevealPath = useCallback(async (path: string) => {
+    try {
+      await invoke("reveal_target_item", { targetPath: path });
+    } catch (err: any) {
+      showToast({
+        message: "Reveal Failed",
+        description: err?.message || String(err),
+        type: "error",
+      });
+    }
+  }, []);
+
+  const handleCopyPath = useCallback((path: string) => {
+    navigator.clipboard.writeText(path);
+    showToast({ message: "Copied", description: path, type: "success" });
+  }, []);
+
+  const getIcon = useCallback((id: string) => {
     const baseColor = "text-text-secondary border-surface-border bg-surface-subtle";
     switch (id) {
       case "trash":
@@ -146,22 +163,59 @@ export const CleanupPage: React.FC<CleanupPageProps> = ({ cleanupSuggestions, lo
       default:
         return { icon: AlertCircle, color: baseColor };
     }
-  };
+  }, []);
 
-  const visibleSuggestions = cleanupSuggestions.filter((item) => item.size > 0);
-  const totalReclaimable = visibleSuggestions.reduce((sum, item) => sum + item.size, 0);
+  const visibleSuggestions = useMemo(() => {
+    const nonEmpty = cleanupSuggestions.filter((item) => item.size > 0);
+    const q = searchTerm.trim().toLowerCase();
+    if (!q) return nonEmpty;
+    return nonEmpty.filter(
+      (item) =>
+        item.title.toLowerCase().includes(q) ||
+        item.desc.toLowerCase().includes(q),
+    );
+  }, [cleanupSuggestions, searchTerm]);
+
+  const allExpanded =
+    visibleSuggestions.length > 0 &&
+    visibleSuggestions.every((item) => Boolean(expandedIds[item.id]));
+
+  const toggleExpand = useCallback((id: string) => {
+    setExpandedIds((prev) => (prev[id] ? {} : { [id]: true }));
+  }, []);
+
+  const toggleExpandAll = useCallback(() => {
+    if (allExpanded) {
+      setExpandedIds({});
+    } else {
+      const next: Record<string, boolean> = {};
+      for (const item of visibleSuggestions) {
+        next[item.id] = true;
+      }
+      setExpandedIds(next);
+    }
+  }, [allExpanded, visibleSuggestions]);
 
   return (
     <div className='flex-1 overflow-y-auto p-6 select-none scrollbar-none animate-in fade-in duration-300'>
-      <div className='max-w-5xl mx-auto space-y-6'>
-        <div className='flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-surface-border pb-4'>
-          <div className='space-y-2'>
-            <div>
-              <h2 className='text-lg font-semibold text-text-primary'>Smart Cleanup</h2>
-              <p className='text-xs text-text-secondary mt-0.5'>
-                Free up space by clearing system caches, heavy app folders, and temporary files.
-              </p>
-            </div>
+      <div className='max-w-5xl mx-auto space-y-5'>
+        {/* Search + Tabs Toolbar */}
+        <div className='flex flex-wrap items-center justify-between gap-3 rounded-xl border border-surface-border bg-surface p-3.5'>
+          {activeTab === "system" ? (
+            <Input
+              type='text'
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder='Search cleanup items...'
+              leftIcon={<Search className='w-3.5 h-3.5' />}
+              surface='subtle'
+              containerClassName='flex-1 min-w-56 max-w-xs'
+            />
+          ) : (
+            <div />
+          )}
+
+          <div className='flex items-center gap-2'>
             <Tabs
               items={[
                 { id: "system", label: "System Junk" },
@@ -169,26 +223,37 @@ export const CleanupPage: React.FC<CleanupPageProps> = ({ cleanupSuggestions, lo
               ]}
               value={activeTab}
               onChange={(val) => setActiveTab(val as "system" | "dev")}
-              size='md'
+              surface='subtle'
             />
+
+            {activeTab === "system" && visibleSuggestions.length > 0 && !loading && (
+              <Button
+                variant='outline'
+                size='sm'
+                onClick={toggleExpandAll}
+                leftIcon={
+                  allExpanded ? <ChevronsDownUp className='w-3.5 h-3.5' /> : <ChevronsUpDown className='w-3.5 h-3.5' />
+                }
+                title={allExpanded ? "Collapse all categories" : "Expand all category contents"}
+                className='h-8 text-xs'
+              >
+                {allExpanded ? "Collapse All" : "Expand All"}
+              </Button>
+            )}
+
+            {activeTab === "system" && (
+              <Button
+                variant='outline'
+                size='icon-sm'
+                onClick={onRefresh}
+                disabled={loading || isBusy}
+                title='Rescan cleanup items'
+                aria-label='Rescan cleanup items'
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+              </Button>
+            )}
           </div>
-          {activeTab === "system" &&
-            (loading ? (
-              <CleanupHeaderStatsSkeleton />
-            ) : (
-              visibleSuggestions.length > 0 && (
-                <div className='flex items-center gap-3 shrink-0'>
-                  <div className='rounded-lg bg-surface border border-surface-border px-3 py-1.5 text-xs'>
-                    <span className='text-text-secondary mr-1.5'>Items:</span>
-                    <span className='font-semibold text-text-primary font-mono'>{visibleSuggestions.length}</span>
-                  </div>
-                  <div className='rounded-lg bg-surface border border-surface-border px-3 py-1.5 text-xs'>
-                    <span className='text-text-secondary mr-1.5'>Reclaimable:</span>
-                    <span className='font-semibold text-accent font-mono'>{formatBytes(totalReclaimable)}</span>
-                  </div>
-                </div>
-              )
-            ))}
         </div>
 
         {activeTab === "dev" ? (
@@ -196,12 +261,12 @@ export const CleanupPage: React.FC<CleanupPageProps> = ({ cleanupSuggestions, lo
         ) : (
           <>
             <FdaNoticeBanner />
-            {isBusy && !detailsTarget && (
+            {isBusy && (
               <div className='rounded-xl border border-accent/30 bg-surface p-4 space-y-2.5 animate-in fade-in duration-150'>
                 <div className='flex items-center justify-between gap-3'>
                   <div className='min-w-0'>
                     <p className='text-xs font-semibold text-text-primary truncate'>
-                      Cleaning {cleaningLabel || deletingSingleName}...
+                      Cleaning {deletingSingleName || cleaningLabel}...
                     </p>
                     <p className='text-[11px] text-text-secondary font-mono truncate mt-0.5'>
                       {cleanupProgress?.currentItem
@@ -225,16 +290,26 @@ export const CleanupPage: React.FC<CleanupPageProps> = ({ cleanupSuggestions, lo
             {loading ? (
               <CleanupListSkeleton />
             ) : visibleSuggestions.length === 0 ? (
-              <EmptyState message='No cleanup recommendations at this time.' />
+              <EmptyState
+                message={
+                  searchTerm.trim()
+                    ? "No cleanup items match your search."
+                    : "No cleanup recommendations at this time."
+                }
+              />
             ) : (
-              <div className='space-y-3'>
-                {visibleSuggestions.map((item, idx) => (
+              <div className='space-y-2.5'>
+                {visibleSuggestions.map((item) => (
                   <CleanupItemCard
-                    key={idx}
+                    key={item.id}
                     item={item}
+                    isExpanded={Boolean(expandedIds[item.id])}
                     cleaningId={isBusy ? (cleaningId || "__busy__") : null}
-                    onOpenDetails={handleOpenDetails}
+                    onToggleExpand={toggleExpand}
                     onCleanClick={(id, title) => setConfirmTarget({ id, title })}
+                    onIndividualDelete={handleIndividualDelete}
+                    onRevealPath={handleRevealPath}
+                    onCopyPath={handleCopyPath}
                     getIcon={getIcon}
                   />
                 ))}
@@ -244,8 +319,7 @@ export const CleanupPage: React.FC<CleanupPageProps> = ({ cleanupSuggestions, lo
         )}
       </div>
 
-
-      {/* Confirmation Modal */}
+      {/* Category Confirmation Modal */}
       <AlertModal
         isOpen={Boolean(confirmTarget)}
         title={`Empty ${confirmTarget?.title}?`}
@@ -268,129 +342,6 @@ export const CleanupPage: React.FC<CleanupPageProps> = ({ cleanupSuggestions, lo
         onCancel={() => setConfirmTarget(null)}
       />
 
-      {/* Details Inspector Modal Overlay */}
-      {detailsTarget && (
-        <div className='fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-md animate-in fade-in duration-150 select-none'>
-          <div className='w-full max-w-2xl bg-surface border border-surface-border rounded-2xl shadow-2xl p-6 flex flex-col max-h-[80vh]'>
-            {/* Modal Header */}
-            <div className='flex items-center justify-between border-b border-surface-border pb-4 shrink-0'>
-              <div className='flex items-center gap-3'>
-                <div className='w-9 h-9 rounded-lg bg-surface-subtle border border-surface-border text-text-secondary flex items-center justify-center'>
-                  <HardDrive className='w-4.5 h-4.5' />
-                </div>
-                <div>
-                  <h3 className='text-sm font-semibold text-text-primary'>{detailsTarget.title} Contents</h3>
-                  <p className='text-[11px] text-text-secondary font-medium'>Showing largest files and folders inside that directory.</p>
-                </div>
-              </div>
-              <button
-                disabled={isBusy}
-                onClick={() => {
-                  if (isBusy) return;
-                  setDetailsTarget(null);
-                }}
-                className='text-[11px] font-semibold text-text-secondary hover:text-text-primary bg-surface-subtle border border-surface-border hover:border-border-strong px-3 py-1 rounded-lg transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed'
-              >
-                Close
-              </button>
-            </div>
-
-            {isBusy && (
-              <div className='mt-4 rounded-xl border border-accent/30 bg-surface-subtle p-3.5 space-y-2 shrink-0'>
-                <div className='flex items-center justify-between gap-3'>
-                  <div className='min-w-0'>
-                    <p className='text-xs font-semibold text-text-primary truncate'>
-                      Cleaning {deletingSingleName || cleaningLabel}...
-                    </p>
-                    <p className='text-[11px] text-text-secondary font-mono truncate mt-0.5'>
-                      {cleanupProgress?.currentItem
-                        ? `${cleanupProgress.currentItem} (${cleanupProgress.current}/${cleanupProgress.total})`
-                        : "Preparing items..."}
-                    </p>
-                  </div>
-                  <span className='text-sm font-bold font-mono text-accent shrink-0'>
-                    {cleanupProgress?.percent ?? 0}%
-                  </span>
-                </div>
-                <div className='h-1.5 w-full rounded-full bg-track overflow-hidden'>
-                  <div
-                    className='h-full rounded-full bg-accent-emphasis transition-all duration-200'
-                    style={{ width: `${cleanupProgress?.percent ?? 0}%` }}
-                  />
-                </div>
-              </div>
-            )}
-
-            {/* Modal Body (Scrollable Files List) */}
-            <div className='flex-1 overflow-y-auto py-4 space-y-2 scrollbar-none min-h-62.5'>
-              {loadingDetails ? (
-                <CleanupDetailsSkeleton />
-              ) : detailsList.length === 0 ? (
-                <div className='text-center py-16 text-text-muted text-xs font-semibold'>This directory is currently empty.</div>
-              ) : (
-                detailsList.map((entry, idx) => (
-                  <div
-                    key={idx}
-                    className='flex items-center justify-between p-3 rounded-xl border border-surface-border bg-surface-subtle hover:border-border-strong transition-colors gap-4'
-                  >
-                    <div className='min-w-0 flex-1 flex items-center gap-3'>
-                      <div
-                        className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 ${
-                          entry.isDirectory
-                            ? "bg-surface border-surface-border text-accent"
-                            : "bg-surface border-surface-border text-text-muted"
-                        }`}
-                      >
-                        {entry.isDirectory ? <Folder className='w-4 h-4' /> : <File className='w-4 h-4' />}
-                      </div>
-                      <div className='min-w-0 flex-1'>
-                        <h4 className='text-xs font-semibold text-text-primary truncate' title={entry.name}>
-                          {entry.name}
-                        </h4>
-                        <p className='text-[10px] text-text-muted font-mono truncate mt-0.5'>{entry.path}</p>
-                      </div>
-                    </div>
-
-                    <div className='flex items-center gap-4 shrink-0'>
-                      <span className='text-xs font-bold font-mono text-text-secondary'>{formatBytes(entry.size)}</span>
-                      <Button
-                        variant='ghost'
-                        size='icon-sm'
-                        disabled={isBusy}
-                        onClick={() => handleIndividualDelete(entry.path, entry.name)}
-                        className='text-text-muted hover:text-danger border border-transparent hover:border-danger/20 hover:bg-danger/10 rounded-lg'
-                        title='Delete file permanently'
-                      >
-                        <Trash2 className='w-3.5 h-3.5' />
-                      </Button>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-
-            {/* Modal Footer */}
-            <div className='border-t border-surface-border pt-4 flex items-center justify-between shrink-0'>
-              {loadingDetails ? (
-                <Skeleton width={110} height={12} rounded='sm' />
-              ) : (
-                <span className='text-[11px] text-text-secondary font-medium font-mono'>
-                  {detailsList.length > 0 ? `${detailsList.length} items cataloged` : "Empty directory"}
-                </span>
-              )}
-              <Button
-                variant='danger'
-                disabled={detailsList.length === 0 || isBusy}
-                isLoading={cleaningId === detailsTarget.id}
-                onClick={() => handleCleanup(detailsTarget.id, detailsTarget.title)}
-                size='sm'
-              >
-                {cleaningId === detailsTarget.id ? `Cleaning (${cleanupProgress?.percent ?? 0}%)` : "Proceed to Clean Up"}
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
       {/* Individual File Deletion Confirmation Modal */}
       <AlertModal
         isOpen={Boolean(individualDeleteTarget)}
@@ -410,9 +361,7 @@ export const CleanupPage: React.FC<CleanupPageProps> = ({ cleanupSuggestions, lo
 
           try {
             await invoke("delete_item_permanently", { targetPath: target.path });
-            if (detailsTarget) {
-              queryClient.invalidateQueries({ queryKey: ["cleanup-details", detailsTarget.id] });
-            }
+            queryClient.invalidateQueries({ queryKey: ["cleanup-details", target.categoryId] });
             queryClient.invalidateQueries({ queryKey: ["system-drives"] });
             showToast({
               message: `Successfully deleted ${target.name}.`,
@@ -425,7 +374,7 @@ export const CleanupPage: React.FC<CleanupPageProps> = ({ cleanupSuggestions, lo
               message: `Failed to delete ${target.name}: ${err}`,
               type: "error",
             });
-            onRefresh(); // Restore list on failure
+            onRefresh();
           } finally {
             setDeletingSingleName(null);
             setCleanupProgress(null);

@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import LogoIcon from "../assets/icon.svg";
+import { isMacPlatform } from "../utils/pathUtils";
 
 interface LeftSidebarProps {
   onDashboard: () => void;
@@ -69,8 +70,15 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({ onDashboard }) => {
 
   const bottomSidebarItems = [{ label: "Settings", icon: Settings, path: "/settings" }];
 
+  const isMac = isMacPlatform();
+
   return (
-    <aside className='w-60 border-r border-surface-border bg-surface-subtle flex flex-col justify-between p-3.5 shrink-0 select-none'>
+    <aside
+      className={`w-60 border-r border-surface-border bg-surface-subtle flex flex-col justify-between px-3.5 pb-3.5 ${
+        isMac ? "pt-9" : "pt-3.5"
+      } shrink-0 select-none relative`}
+    >
+      {isMac && <div data-tauri-drag-region className='absolute inset-x-0 top-0 h-8 z-10' />}
       <div className='space-y-5'>
         {/* Logo area */}
         <button

@@ -214,14 +214,29 @@ pub fn apply_downloaded_update_and_restart(
         .unwrap_or_else(|| PathBuf::from("/Applications/HyperDisk.app"));
 
     let target_app_str = target_app.to_string_lossy().to_string();
+    let pid_str = std::process::id().to_string();
+    let finalize = concat!(
+        r#"xattr -cr "$2" 2>/dev/null || true; "#,
+        r#"if ! codesign -dv "$2" 2>&1 | grep -q "Authority=Developer ID"; then "#,
+        r#"codesign --force --deep --sign - "$2" 2>/dev/null || true; "#,
+        r#"tccutil reset SystemPolicyAllFiles com.hyperdisk 2>/dev/null || true; "#,
+        r#"fi; "#,
+    );
+    let wait_for_exit = r#"i=0; while kill -0 "$3" 2>/dev/null && [ $i -lt 50 ]; do sleep 0.2; i=$((i+1)); done; "#;
     let script = if lower.ends_with(".dmg") {
-        r#"sleep 1; MNT=$(mktemp -d /tmp/hyperdisk-dmg.XXXXXX); hdiutil attach -nobrowse -quiet -mountpoint "$MNT" "$1"; SRC=$(find "$MNT" -maxdepth 2 -name '*.app' | head -n 1); if [ -n "$SRC" ]; then rm -rf "$2" && cp -R "$SRC" "$2" && xattr -cr "$2" 2>/dev/null || true; fi; hdiutil detach -quiet "$MNT" || true; rm -rf "$MNT"; open -n "$2""#
+        format!(
+            r#"{}MNT=$(mktemp -d /tmp/hyperdisk-dmg.XXXXXX); hdiutil attach -nobrowse -quiet -mountpoint "$MNT" "$1"; SRC=$(find "$MNT" -maxdepth 2 -name '*.app' | head -n 1); if [ -n "$SRC" ]; then rm -rf "$2" && cp -R "$SRC" "$2" && {}true; fi; hdiutil detach -quiet "$MNT" || true; rm -rf "$MNT"; open "$2""#,
+            wait_for_exit, finalize
+        )
     } else {
-        r#"sleep 1; EXT=$(mktemp -d /tmp/hyperdisk-tar.XXXXXX); tar -xzf "$1" -C "$EXT"; SRC=$(find "$EXT" -maxdepth 3 -name '*.app' | head -n 1); if [ -n "$SRC" ]; then rm -rf "$2" && cp -R "$SRC" "$2" && xattr -cr "$2" 2>/dev/null || true; fi; rm -rf "$EXT"; open -n "$2""#
+        format!(
+            r#"{}EXT=$(mktemp -d /tmp/hyperdisk-tar.XXXXXX); tar -xzf "$1" -C "$EXT"; SRC=$(find "$EXT" -maxdepth 3 -name '*.app' | head -n 1); if [ -n "$SRC" ]; then rm -rf "$2" && cp -R "$SRC" "$2" && {}true; fi; rm -rf "$EXT"; open "$2""#,
+            wait_for_exit, finalize
+        )
     };
 
     std::process::Command::new("sh")
-        .args(["-c", script, "_", installer_path, &target_app_str])
+        .args(["-c", &script, "_", installer_path, &target_app_str, &pid_str])
         .spawn()
         .map_err(|e| format!("Failed to launch macOS updater: {}", e))?;
 

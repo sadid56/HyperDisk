@@ -37,6 +37,14 @@ pub struct DirectoryEntry {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct PagedCleanupDetails {
+    pub items: Vec<DirectoryEntry>,
+    pub total: usize,
+    pub has_more: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct LargeFile {
     pub name: String,
     pub path: String,

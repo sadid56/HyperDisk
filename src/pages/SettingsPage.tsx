@@ -1,12 +1,10 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from '@tauri-apps/api/app';
 import { Settings, ShieldAlert, RotateCcw, BellRing, ExternalLink } from "lucide-react";
 import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
 import { Switch } from "../components/ui/Switch";
-import { PageHeader } from "../components/common/PageHeader";
 import { useFullDiskAccess } from "../hooks/useFullDiskAccess";
 import { isMacPlatform } from "../utils/pathUtils";
 import { showToast } from "../providers/ToastProvider";
@@ -28,7 +26,6 @@ interface SettingsPageProps {
   };
 }
 export const SettingsPage: React.FC<SettingsPageProps> = React.memo(({ updater }) => {
-  const navigate = useNavigate();
   const [appVersion, setAppVersion] = useState<string>("");
   const { hasFDA, checkFDA, requestFDA } = useFullDiskAccess();
   const [fdaDismissed, setFdaDismissed] = useState<boolean>(false);
@@ -141,18 +138,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = React.memo(({ updater }
   ];
 
   return (
-    <div className='flex-1 overflow-y-auto bg-background p-6 select-none scrollbar-none animate-in fade-in duration-300'>
-      <div className='max-w-5xl mx-auto space-y-6'>
-        <PageHeader
-          title='Settings & Configuration'
-          subtitle='Manage permissions, background monitoring, and application updates'
-          onBack={() => navigate("/")}
-        />
-
+    <div className='flex-1 overflow-y-auto p-6 select-none scrollbar-none animate-in fade-in duration-300'>
+      <div className='max-w-5xl mx-auto space-y-5'>
         {isMac && (
           <Card className='space-y-4'>
-            <div className='flex items-center gap-2.5 border-b border-surface-border pb-3'>
-              <div className='w-8 h-8 rounded-lg bg-surface-subtle border border-surface-border flex items-center justify-center text-accent'>
+            <div className='flex items-center gap-3 border-b border-surface-border pb-3'>
+              <div className='w-9 h-9 rounded-lg bg-surface-subtle border border-surface-border flex items-center justify-center text-accent shrink-0'>
                 <ShieldAlert className='w-4 h-4' />
               </div>
               <div>
@@ -223,8 +214,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = React.memo(({ updater }
         )}
 
         <Card className='space-y-3'>
-          <div className='flex items-center gap-2.5 border-b border-surface-border pb-3'>
-            <div className='w-8 h-8 rounded-lg bg-surface-subtle border border-surface-border flex items-center justify-center text-accent'>
+          <div className='flex items-center gap-3 border-b border-surface-border pb-3'>
+            <div className='w-9 h-9 rounded-lg bg-surface-subtle border border-surface-border flex items-center justify-center text-accent shrink-0'>
               <BellRing className='w-4 h-4' />
             </div>
             <div>
@@ -251,8 +242,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = React.memo(({ updater }
         </Card>
 
         <Card className='space-y-4'>
-          <div className='flex items-center gap-2.5 border-b border-surface-border pb-3'>
-            <div className='w-8 h-8 rounded-lg bg-surface-subtle border border-surface-border flex items-center justify-center text-accent'>
+          <div className='flex items-center gap-3 border-b border-surface-border pb-3'>
+            <div className='w-9 h-9 rounded-lg bg-surface-subtle border border-surface-border flex items-center justify-center text-accent shrink-0'>
               <Settings className='w-4 h-4' />
             </div>
             <div>
@@ -320,8 +311,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = React.memo(({ updater }
                     </p>
                   </div>
                   <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold text-white uppercase tracking-wider ${
-                      updater.readyToRestart ? "bg-success" : updater.error ? "bg-danger" : "bg-accent-emphasis"
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-medium border ${
+                      updater.readyToRestart
+                        ? "bg-success/10 border-success/25 text-success"
+                        : updater.error
+                          ? "bg-danger/10 border-danger/25 text-danger"
+                          : "bg-accent-soft border-accent/25 text-accent"
                     }`}
                   >
                     {updater.readyToRestart ? "Ready" : updater.error ? "Error" : "New"}
@@ -340,25 +335,27 @@ export const SettingsPage: React.FC<SettingsPageProps> = React.memo(({ updater }
                     size='sm'
                     fullWidth
                     onClick={updater.performRestart}
-                    leftIcon={<RotateCcw className='w-3 h-3' />}
-                    className='text-xs bg-success hover:opacity-90 text-white border-none'
+                    leftIcon={<RotateCcw className='w-3.5 h-3.5' />}
+                    className='text-xs'
                   >
                     Restart Now
                   </Button>
                 ) : updater.error ? (
-                  <Button variant='primary' size='sm' fullWidth onClick={updater.startUpdate} leftIcon={<RotateCcw className='w-3 h-3' />} className='text-xs'>
+                  <Button variant='primary' size='sm' fullWidth onClick={updater.startUpdate} leftIcon={<RotateCcw className='w-3.5 h-3.5' />} className='text-xs'>
                     Try Again
                   </Button>
                 ) : updater.installing ? (
-                  <div className='space-y-1.5 pt-1'>
-                    <div className='flex items-center justify-between text-xs font-medium'>
-                      <span className='text-accent'>Installing Update...</span>
-                      <span className='text-text-secondary font-mono'>{updater.progressPercent}%</span>
+                  <div className='space-y-2 pt-1'>
+                    <div className='flex items-center justify-between text-xs'>
+                      <span className='text-text-secondary font-medium'>Installing Update...</span>
+                      <span className='text-text-primary font-semibold font-mono tabular-nums'>
+                        {Math.min(100, Math.max(0, Math.round(updater.progressPercent)))}%
+                      </span>
                     </div>
                     <div className='w-full h-1.5 bg-track rounded-full overflow-hidden'>
                       <div
-                        className='h-full bg-accent-emphasis rounded-full transition-all duration-300'
-                        style={{ width: `${updater.progressPercent}%` }}
+                        className='h-full bg-accent rounded-full transition-all duration-300'
+                        style={{ width: `${Math.min(100, Math.max(0, Math.round(updater.progressPercent)))}%` }}
                       />
                     </div>
                   </div>
@@ -368,7 +365,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = React.memo(({ updater }
                     size='sm'
                     fullWidth
                     onClick={updater.startUpdate}
-                    className='text-xs bg-accent-emphasis hover:opacity-90 text-white border-none'
+                    className='text-xs'
                   >
                     Update Now
                   </Button>
@@ -379,7 +376,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = React.memo(({ updater }
                     fullWidth
                     onClick={updater.openReleasePage}
                     leftIcon={<ExternalLink className='w-3.5 h-3.5' />}
-                    className='text-xs bg-accent-emphasis hover:opacity-90 text-white border-none'
+                    className='text-xs'
                   >
                     Download from GitHub
                   </Button>

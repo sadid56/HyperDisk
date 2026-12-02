@@ -11,23 +11,6 @@ const APPS_SKELETON_ITEMS = [
   { nameWidth: 125, metaWidth: 225, sizeWidth: 58, subSizeWidth: 80, hasCleanData: true },
 ];
 
-export const AppsHeaderStatsSkeleton: React.FC = () => (
-  <div className='flex items-center gap-2.5 shrink-0'>
-    <div className='rounded-lg bg-surface border border-surface-border px-3 py-1.5 flex items-center gap-2'>
-      <Skeleton width={32} height={12} rounded='sm' />
-      <Skeleton width={18} height={12} rounded='sm' delayMs={50} />
-    </div>
-    <div className='rounded-lg bg-surface border border-surface-border px-3 py-1.5 flex items-center gap-2'>
-      <Skeleton width={48} height={12} rounded='sm' delayMs={80} />
-      <Skeleton width={16} height={12} rounded='sm' delayMs={120} />
-    </div>
-    <div className='rounded-lg bg-surface border border-surface-border px-3 py-1.5 flex items-center gap-2'>
-      <Skeleton width={54} height={12} rounded='sm' delayMs={140} />
-      <Skeleton width={52} height={12} rounded='sm' delayMs={180} />
-    </div>
-  </div>
-);
-
 export const AppsListSkeleton: React.FC = () => (
   <div className='space-y-3'>
     {APPS_SKELETON_ITEMS.map((item, idx) => {

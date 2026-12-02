@@ -1,6 +1,6 @@
 use crate::models::{
     CleanupResult, CleanupSuggestion, DevBloatItem, DirectoryEntry, DiskSpaceInfo, DuplicateGroup,
-    InstalledApp, LargeFile, RemoveSafetyReport, SystemDrive, UserFolder,
+    InstalledApp, LargeFile, PagedCleanupDetails, RemoveSafetyReport, SystemDrive, UserFolder,
 };
 use crate::services::{
     get_app_remove_safety, get_cleanup_details, get_cleanup_suggestions, get_disk_space,
@@ -19,8 +19,15 @@ pub async fn execute_system_cleanup(app: tauri::AppHandle, id: String) -> Result
 }
 
 #[tauri::command]
-pub async fn fetch_cleanup_details(app: tauri::AppHandle, id: String) -> Result<Vec<DirectoryEntry>, String> {
-    tokio::task::spawn_blocking(move || get_cleanup_details(&app, &id))
+pub async fn fetch_cleanup_details(
+    app: tauri::AppHandle,
+    id: String,
+    offset: Option<usize>,
+    limit: Option<usize>,
+) -> Result<PagedCleanupDetails, String> {
+    let page_offset = offset.unwrap_or(0);
+    let page_limit = limit.unwrap_or(10).max(1);
+    tokio::task::spawn_blocking(move || get_cleanup_details(&app, &id, page_offset, page_limit))
         .await
         .map_err(|e| format!("Tokio task join error: {}", e))
 }

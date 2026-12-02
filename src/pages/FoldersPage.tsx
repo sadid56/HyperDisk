@@ -27,16 +27,7 @@ export const FoldersPage: React.FC<FoldersPageProps> = ({
 
   return (
     <div className='flex-1 overflow-y-auto p-6 select-none scrollbar-none animate-in fade-in duration-300'>
-      <div className='max-w-5xl mx-auto space-y-6'>
-        <div className='flex items-center justify-between border-b border-surface-border pb-4'>
-          <div>
-            <h2 className='text-lg font-semibold text-text-primary'>System Folders</h2>
-            <p className='text-xs text-text-secondary mt-0.5'>
-              Quick access shortcuts to analyze major user-profile directories.
-            </p>
-          </div>
-        </div>
-
+      <div className='max-w-5xl mx-auto space-y-5'>
         <div className='grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4'>
           {sortedFolders.map((folder) => (
             <FolderCard

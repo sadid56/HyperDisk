@@ -1,15 +1,8 @@
 import React from "react";
 import { useKeyDown } from "../../hooks/useKeyDown";
-import {
-  Download,
-  X,
-  ArrowUpCircle,
-  RotateCcw,
-  CheckCircle2,
-  AlertTriangle,
-  ExternalLink,
-} from "lucide-react";
+import { Download, X, ArrowUpCircle, RotateCcw, CheckCircle2, AlertTriangle, ExternalLink } from "lucide-react";
 import { Button } from "../ui/Button";
+import { isMacPlatform } from "../../utils/pathUtils";
 
 interface UpdateModalProps {
   isOpen: boolean;
@@ -69,9 +62,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = React.memo(
             icon: <ArrowUpCircle className='w-4 h-4' />,
             tone: "bg-accent-soft border-accent/25 text-accent",
             title: installing ? "Installing Update" : "Update Available",
-            subtitle: installing
-              ? "Downloading and verifying update package..."
-              : "A new release of HyperDisk is ready.",
+            subtitle: installing ? "Downloading and verifying update package..." : "A new release of HyperDisk is ready.",
           };
 
     return (
@@ -85,17 +76,12 @@ export const UpdateModal: React.FC<UpdateModalProps> = React.memo(
           {/* Header */}
           <div className='flex items-start justify-between gap-3'>
             <div className='flex items-start gap-3 min-w-0'>
-              <div
-                className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 mt-0.5 ${statusMeta.tone}`}
-              >
+              <div className={`w-9 h-9 rounded-lg border flex items-center justify-center shrink-0 ${statusMeta.tone}`}>
                 {statusMeta.icon}
               </div>
               <div className='min-w-0'>
                 <div className='flex items-center gap-2'>
-                  <h2
-                    id='update-modal-title'
-                    className='text-sm font-semibold tracking-tight text-text-primary'
-                  >
+                  <h2 id='update-modal-title' className='text-sm font-semibold tracking-tight text-text-primary'>
                     {statusMeta.title}
                   </h2>
                   {version && (
@@ -104,9 +90,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = React.memo(
                     </span>
                   )}
                 </div>
-                <p className='text-xs text-text-secondary mt-0.5 leading-snug'>
-                  {statusMeta.subtitle}
-                </p>
+                <p className='text-xs text-text-secondary mt-0.5 leading-snug'>{statusMeta.subtitle}</p>
               </div>
             </div>
 
@@ -125,37 +109,33 @@ export const UpdateModal: React.FC<UpdateModalProps> = React.memo(
 
           {/* Body Content */}
           {error ? (
-            <div className='p-3 rounded-lg bg-danger/10 border border-danger/25 text-xs text-danger leading-relaxed'>
-              {error}
-            </div>
+            <div className='p-3 rounded-lg bg-danger/10 border border-danger/25 text-xs text-danger leading-relaxed'>{error}</div>
           ) : readyToRestart ? (
-            <div className='p-3 rounded-lg bg-success/10 border border-success/25 text-xs text-text-secondary leading-relaxed'>
-              HyperDisk <span className='font-mono text-text-primary'>v{version}</span> is staged
-              and ready. Restart now to finish updating.
+            <div className='p-3 rounded-lg bg-success/10 border border-success/25 text-xs text-text-secondary leading-relaxed space-y-1.5'>
+              <p>
+                HyperDisk <span className='font-mono text-text-primary'>v{version}</span> is staged and ready. Restart now to finish
+                updating.
+              </p>
+              {isMacPlatform() && (
+                <p className='text-[11px] text-text-muted'>
+                  macOS note: After updating, re-enable Full Disk Access for HyperDisk in System Settings (click + to add <span className='font-mono text-text-secondary'>/Applications/HyperDisk.app</span> if needed) and choose Quit &amp; Reopen when prompted.
+                </p>
+              )}
             </div>
           ) : installing ? (
             <div className='p-3.5 rounded-lg bg-surface-subtle border border-surface-border space-y-2.5'>
               <div className='flex items-center justify-between text-xs'>
                 <span className='text-text-secondary font-medium'>Progress</span>
-                <span className='font-mono text-text-primary font-semibold tabular-nums'>
-                  {clampedProgress}%
-                </span>
+                <span className='font-mono text-text-primary font-semibold tabular-nums'>{clampedProgress}%</span>
               </div>
               <div className='w-full h-1.5 bg-track rounded-full overflow-hidden'>
-                <div
-                  className='h-full bg-accent rounded-full transition-all duration-300'
-                  style={{ width: `${clampedProgress}%` }}
-                />
+                <div className='h-full bg-accent rounded-full transition-all duration-300' style={{ width: `${clampedProgress}%` }} />
               </div>
-              <p className='text-[11px] text-text-muted'>
-                Keep HyperDisk open until installation finishes.
-              </p>
+              <p className='text-[11px] text-text-muted'>Keep HyperDisk open until installation finishes.</p>
             </div>
           ) : (
             <div className='space-y-1.5'>
-              <p className='text-[11px] font-medium text-text-secondary uppercase tracking-wider'>
-                Release Notes
-              </p>
+              <p className='text-[11px] font-medium text-text-secondary uppercase tracking-wider'>Release Notes</p>
               <div className='max-h-40 overflow-y-auto p-3 rounded-lg bg-surface-subtle border border-surface-border text-xs text-text-secondary leading-relaxed whitespace-pre-wrap select-text scrollbar-thin scrollbar-thumb-surface-border'>
                 {body || "Stability improvements, performance optimizations, and bug fixes."}
               </div>

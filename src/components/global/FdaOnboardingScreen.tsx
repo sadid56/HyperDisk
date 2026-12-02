@@ -16,6 +16,7 @@ export const FdaOnboardingScreen: React.FC<FdaOnboardingScreenProps> = ({
 }) => {
   return (
     <div className='fixed inset-0 z-50 flex items-center justify-center bg-background select-none font-sans p-6'>
+      <div data-tauri-drag-region className='fixed inset-x-0 top-0 h-9' />
       <div className='w-full max-w-lg bg-surface border border-surface-border rounded-xl p-6 space-y-5 animate-in zoom-in-95 duration-200'>
         <div className='flex items-start gap-3.5'>
           <div className='w-9 h-9 rounded-lg bg-accent-soft border border-accent/20 text-accent flex items-center justify-center shrink-0 mt-0.5'>
@@ -56,7 +57,7 @@ export const FdaOnboardingScreen: React.FC<FdaOnboardingScreenProps> = ({
             </li>
           </ol>
           <p className='text-[11px] text-text-muted pt-1 border-t border-surface-border/60'>
-            Already enabled for an earlier version? After updating, toggle HyperDisk OFF and back ON in Full Disk Access and launch it from <span className='font-mono text-text-secondary'>/Applications</span>.
+            Updated from an earlier version? If HyperDisk is already listed, remove it (&minus;) and re-add <span className='font-mono text-text-secondary'>/Applications/HyperDisk.app</span> (+), then choose Quit &amp; Reopen when macOS prompts.
           </p>
         </div>
 

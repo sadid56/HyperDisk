@@ -1,8 +1,8 @@
 use super::{
     delete_items_with_progress, delete_paths_with_progress, measure_path_size, safe_remove_path,
-    DETAILS_LIMIT, MAX_FILE_SCAN_DEPTH,
+    MAX_FILE_SCAN_DEPTH,
 };
-use crate::models::{CleanupResult, CleanupSuggestion, DirectoryEntry};
+use crate::models::{CleanupResult, CleanupSuggestion, DirectoryEntry, PagedCleanupDetails};
 use crate::services::disk::get_dir_size_parallel;
 use crate::services::scanner::file_physical_size;
 use std::collections::HashSet;
@@ -673,7 +673,12 @@ pub fn perform_system_cleanup(app: &tauri::AppHandle, id: String) -> Result<Clea
     Ok(delete_paths_with_progress(app, &id, items_to_delete))
 }
 
-pub fn get_cleanup_details(app: &tauri::AppHandle, id: &str) -> Vec<DirectoryEntry> {
+pub fn get_cleanup_details(
+    app: &tauri::AppHandle,
+    id: &str,
+    offset: usize,
+    limit: usize,
+) -> PagedCleanupDetails {
     let has_fda = crate::services::disk::has_full_disk_access();
     let env = CleanupEnv::from_system(app);
     let targets = collect_cleanup_targets_with_env(&env, id, has_fda);
@@ -706,6 +711,16 @@ pub fn get_cleanup_details(app: &tauri::AppHandle, id: &str) -> Vec<DirectoryEnt
     }
 
     entries.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.name.cmp(&b.name)));
-    entries.truncate(DETAILS_LIMIT);
-    entries
+    let total = entries.len();
+    let page_limit = limit.max(1);
+    let start = offset.min(total);
+    let end = start.saturating_add(page_limit).min(total);
+    let items = entries[start..end].to_vec();
+    let has_more = end < total;
+
+    PagedCleanupDetails {
+        items,
+        total,
+        has_more,
+    }
 }

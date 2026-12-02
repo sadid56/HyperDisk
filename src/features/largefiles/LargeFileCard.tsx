@@ -1,15 +1,23 @@
 import React from "react";
-import { File, Film, Archive, Package, Image as ImageIcon, Music, FileText, ExternalLink, Trash2 } from "lucide-react";
+import {
+  File,
+  Film,
+  Archive,
+  Package,
+  Image as ImageIcon,
+  Music,
+  FileText,
+} from "lucide-react";
 import { formatBytes } from "../../utils/formatters";
-import { shortenPath } from "../../utils/pathUtils";
 import { LargeFile } from "../../types";
 import { Card } from "../../components/ui/Card";
-import { Button } from "../../components/ui/Button";
+import { TreeRowActions } from "../../components/common/ExpandableTreeDrawer";
 
 interface LargeFileCardProps {
   file: LargeFile;
   onDeleteClick: (path: string) => void;
   onRevealClick: (path: string) => void;
+  onCopyPath: (path: string) => void;
 }
 
 function getLargeFileIcon(fileType: string) {
@@ -31,59 +39,60 @@ function getLargeFileIcon(fileType: string) {
   }
 }
 
-export const LargeFileCard: React.FC<LargeFileCardProps> = ({
+export const LargeFileCard = React.memo(function LargeFileCard({
   file,
   onDeleteClick,
   onRevealClick,
-}) => {
+  onCopyPath,
+}: LargeFileCardProps) {
   const { Icon, color } = getLargeFileIcon(file.file_type);
-  const displayPath = shortenPath(file.path);
 
   return (
     <Card
-      variant='default'
-      padding='sm'
-      className='flex items-center justify-between gap-4 transition-all duration-150 hover:border-border-strong'
+      variant="default"
+      padding="none"
+      className="group p-3.5 flex items-center justify-between gap-4 hover:border-border-strong transition-colors"
     >
-      <div className='flex items-center gap-3 min-w-0'>
-        <div className={`w-10 h-10 rounded-lg bg-surface-subtle border border-surface-border flex items-center justify-center shrink-0 ${color}`}>
-          <Icon className='w-5 h-5' />
+      <div className="flex items-center gap-3 min-w-0 flex-1">
+        <div
+          className={`w-9 h-9 rounded-lg bg-surface-subtle border border-surface-border flex items-center justify-center shrink-0 ${color}`}
+        >
+          <Icon className="w-4 h-4" />
         </div>
-        <div className='min-w-0'>
-          <div className='flex items-center gap-2'>
-            <h4 className='text-sm font-semibold text-text-primary truncate'>{file.name}</h4>
-            <span className='px-1.5 py-0.5 rounded bg-surface-subtle border border-surface-border text-[9px] font-bold text-text-secondary uppercase font-mono shrink-0'>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2 flex-wrap">
+            <h4 className="text-sm font-semibold text-text-primary truncate max-w-[300px]">
+              {file.name}
+            </h4>
+            <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-surface-subtle border border-surface-border text-text-secondary shrink-0">
               {file.file_type}
             </span>
           </div>
-          <p className='text-[11px] text-text-muted font-mono truncate mt-0.5' title={file.path}>
-            {displayPath}
+
+          <p
+            className="text-[11px] text-text-muted font-mono truncate mt-0.5"
+            title={file.path}
+          >
+            {file.path}
           </p>
         </div>
       </div>
 
-      <div className='flex items-center gap-2.5 shrink-0'>
-        <span className='text-sm font-semibold text-text-primary font-mono min-w-20 text-right mr-1'>
+      <div className="flex items-center gap-3 shrink-0">
+        <span className="text-sm font-semibold font-mono text-text-primary tabular-nums">
           {formatBytes(file.size)}
         </span>
-        <Button
-          variant='outline'
-          size='icon-sm'
-          onClick={() => onRevealClick(file.path)}
-          title='Show in Finder / File Manager'
-          aria-label='Show in File Manager'
-        >
-          <ExternalLink className='w-3.5 h-3.5' />
-        </Button>
-        <Button
-          variant='outline'
-          onClick={() => onDeleteClick(file.path)}
-          leftIcon={<Trash2 className='w-3.5 h-3.5' />}
-          className='text-xs h-8 border-danger/30 text-danger hover:bg-danger/10 hover:border-danger/50'
-        >
-          Trash
-        </Button>
+
+        <TreeRowActions
+          path={file.path}
+          onCopyPath={onCopyPath}
+          onRevealPath={onRevealClick}
+          onDelete={() => onDeleteClick(file.path)}
+          deleteTitle="Move file to Trash"
+          deleteAriaLabel={`Move ${file.name} to Trash`}
+        />
       </div>
     </Card>
   );
-};
+});
