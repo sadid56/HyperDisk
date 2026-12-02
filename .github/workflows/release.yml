@@ -189,7 +189,7 @@ jobs:
   publish-tauri:
     needs: [qa-test, prepare-release]
     if: needs.prepare-release.outputs.should_release == 'true'
-    timeout-minutes: 45
+    timeout-minutes: 90
     permissions:
       contents: write
 
@@ -293,13 +293,6 @@ jobs:
 
       - name: Install Node Dependencies
         run: pnpm install --no-frozen-lockfile
-
-      - name: Run macOS QA check before publish
-        if: matrix.platform == 'macos-15-intel'
-        run: |
-          pnpm build
-          cargo clippy --manifest-path core/Cargo.toml --all-targets
-          cargo test --manifest-path core/Cargo.toml
 
       - name: Build & Publish Release Artifacts
         uses: tauri-apps/tauri-action@v0

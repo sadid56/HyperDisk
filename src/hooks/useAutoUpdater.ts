@@ -7,7 +7,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { showToast } from "../providers/ToastProvider";
 
-const GITHUB_RELEASES_LATEST_API = "https://api.github.com/repos/sadid56/HyperDisk/releases/latest";
+const GITHUB_RELEASES_API = "https://api.github.com/repos/sadid56/HyperDisk/releases?per_page=10";
 const GITHUB_RELEASES_LATEST_URL = "https://github.com/sadid56/HyperDisk/releases/latest";
 
 export interface UpdateInfo {
@@ -137,43 +137,57 @@ export function useAutoUpdater() {
         return false;
       }
 
-      // 1. Check latest release via GitHub API
+      // 1. Check recent GitHub releases for the newest version that includes an asset for this OS
       let gitHubLatestVersion: string | null = null;
       let gitHubReleaseData: any = null;
+      let matchedAsset: GitHubAsset | null = null;
+      let gitHubCheckSucceeded = false;
       try {
-        const res = await fetch(GITHUB_RELEASES_LATEST_API, {
+        const res = await fetch(GITHUB_RELEASES_API, {
           headers: { Accept: "application/vnd.github+json" },
         });
         if (res.ok) {
-          gitHubReleaseData = await res.json();
-          if (gitHubReleaseData?.tag_name) {
-            gitHubLatestVersion = normalizeVersion(String(gitHubReleaseData.tag_name));
+          gitHubCheckSucceeded = true;
+          const releases = await res.json();
+          if (Array.isArray(releases)) {
+            for (const rel of releases) {
+              if (!rel || rel.draft || rel.prerelease || !rel.tag_name) continue;
+              const ver = normalizeVersion(String(rel.tag_name));
+              if (!isNewerVersion(currentVersion, ver)) continue;
+              const asset = pickPlatformReleaseAsset(rel.assets);
+              if (!asset) continue;
+              if (!gitHubLatestVersion || isNewerVersion(gitHubLatestVersion, ver)) {
+                gitHubLatestVersion = ver;
+                gitHubReleaseData = rel;
+                matchedAsset = asset;
+              }
+            }
           }
         }
       } catch (e) {
         console.warn("Failed to check GitHub releases API, falling back:", e);
       }
 
-      if (gitHubLatestVersion) {
-        if (!isNewerVersion(currentVersion, gitHubLatestVersion)) {
-          updateRef.current = null;
-          setUpdateInfo(null);
-          setUpdateAvailable(false);
-          if (isManual) {
-            showToast({
-              message: "App is Up to Date",
-              description: `You are running the latest version of HyperDisk (v${currentVersion}).`,
-              type: "success",
-            });
-          }
-          setChecking(false);
-          return false;
+      if (gitHubCheckSucceeded && !gitHubLatestVersion) {
+        updateRef.current = null;
+        setUpdateInfo(null);
+        setUpdateAvailable(false);
+        if (isManual) {
+          showToast({
+            message: "App is Up to Date",
+            description: `You are running the latest version available for your OS (v${currentVersion}).`,
+            type: "success",
+          });
         }
+        setChecking(false);
+        return false;
+      }
 
-        // A newer release exists: check if signed Tauri update manifest (latest.json) is available
+      if (gitHubLatestVersion && matchedAsset) {
+        // A newer release for this OS exists: check if signed Tauri update manifest (latest.json) is available
         try {
           const updateResult = signedUpdatesEnabled ? await check() : null;
-          if (updateResult) {
+          if (updateResult && normalizeVersion(updateResult.version) === gitHubLatestVersion) {
             const version = normalizeVersion(updateResult.version);
             updateRef.current = updateResult;
             setUpdateInfo({
@@ -195,18 +209,17 @@ export function useAutoUpdater() {
           console.warn("Signed updater manifest unavailable, falling back to release link:", e);
         }
 
-        // Fallback: newer release exists on GitHub, pick direct platform installer asset for in-app download
+        // Direct platform installer asset download & apply
         updateRef.current = null;
         downloadedInstallerPathRef.current = null;
-        const matchedAsset = pickPlatformReleaseAsset(gitHubReleaseData?.assets);
         setUpdateInfo({
           version: gitHubLatestVersion,
           date: gitHubReleaseData?.published_at,
           body: gitHubReleaseData?.body || "A new release is available on GitHub.",
           releaseUrl: gitHubReleaseData?.html_url || GITHUB_RELEASES_LATEST_URL,
-          canAutoInstall: Boolean(matchedAsset),
-          directDownloadUrl: matchedAsset?.browser_download_url,
-          assetName: matchedAsset?.name,
+          canAutoInstall: true,
+          directDownloadUrl: matchedAsset.browser_download_url,
+          assetName: matchedAsset.name,
         });
         setUpdateAvailable(true);
         const skippedVersion = localStorage.getItem("hyperdisk_skipped_version");
