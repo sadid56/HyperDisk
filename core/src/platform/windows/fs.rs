@@ -19,6 +19,8 @@ pub fn set_low_thread_priority() {
 }
 
 pub fn file_physical_size(path: &Path, meta: &fs::Metadata) -> u64 {
+    const FILE_ATTRIBUTE_SPARSE_FILE: u32 = 0x0000_0200;
+    const FILE_ATTRIBUTE_COMPRESSED: u32 = 0x0000_0800;
     const FILE_ATTRIBUTE_OFFLINE: u32 = 0x0000_1000;
     const FILE_ATTRIBUTE_RECALL_ON_OPEN: u32 = 0x0004_0000;
     const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
@@ -31,6 +33,9 @@ pub fn file_physical_size(path: &Path, meta: &fs::Metadata) -> u64 {
         != 0;
     if is_cloud_placeholder {
         return 0;
+    }
+    if (attrs & (FILE_ATTRIBUTE_SPARSE_FILE | FILE_ATTRIBUTE_COMPRESSED)) == 0 {
+        return meta.len();
     }
     use windows_sys::Win32::Foundation::{GetLastError, SetLastError};
     use windows_sys::Win32::Storage::FileSystem::GetCompressedFileSizeW;

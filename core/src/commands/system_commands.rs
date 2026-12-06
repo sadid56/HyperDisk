@@ -154,3 +154,8 @@ pub fn apply_downloaded_update_and_restart(
 ) -> Result<(), String> {
     crate::platform::apply_downloaded_update_and_restart(&app, &installer_path)
 }
+
+#[tauri::command]
+pub fn get_preferred_update_format() -> String {
+    crate::platform::get_preferred_update_format().to_string()
+}

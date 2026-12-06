@@ -103,6 +103,14 @@ function Install-HyperDisk {
     }
 
     try {
+        # Ensure any running/tray instance exits cleanly so the silent installer can replace files cleanly
+        $running = Get-Process -Name "HyperDisk" -ErrorAction SilentlyContinue
+        if ($running) {
+            Write-Host "Closing running HyperDisk instance before updating..."
+            $running | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Milliseconds 600
+        }
+
         if ($selectedAsset.name -match "\.msi$") {
             $proc = Start-Process -FilePath "msiexec.exe" -ArgumentList "/i `"$tempPath`" /passive" -Wait -PassThru
         } else {

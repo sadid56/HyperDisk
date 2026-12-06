@@ -176,6 +176,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::scan_folder,
             commands::scan_folder_live,
+            commands::pause_active_scan,
+            commands::resume_active_scan,
             commands::cancel_active_scan,
             commands::scan_directory_shallow,
             commands::resolve_node_path,
@@ -206,7 +208,8 @@ pub fn run() {
             commands::open_in_terminal,
             commands::apply_background_settings,
             commands::download_release_update,
-            commands::apply_downloaded_update_and_restart
+            commands::apply_downloaded_update_and_restart,
+            commands::get_preferred_update_format
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

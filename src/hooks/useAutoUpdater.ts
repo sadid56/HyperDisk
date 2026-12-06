@@ -38,10 +38,14 @@ function detectIsArm64(): boolean {
   return ua.includes("arm64") || ua.includes("aarch64");
 }
 
-function pickPlatformReleaseAsset(assets: GitHubAsset[] | undefined): GitHubAsset | null {
+function pickPlatformReleaseAsset(
+  assets: GitHubAsset[] | undefined,
+  preferredFormat?: string | null,
+): GitHubAsset | null {
   if (!Array.isArray(assets) || assets.length === 0) return null;
   const os = detectPlatformFamily();
   const isArm64 = detectIsArm64();
+  const pref = preferredFormat?.toLowerCase() ?? null;
 
   const scoreAsset = (name: string): number => {
     const lower = name.toLowerCase();
@@ -61,20 +65,38 @@ function pickPlatformReleaseAsset(assets: GitHubAsset[] | undefined): GitHubAsse
     }
 
     if (os === "windows") {
-      if (lower.endsWith(".exe")) return 100 + archBonus;
-      if (lower.endsWith(".msi")) return 80 + archBonus;
+      if (pref === "msi") {
+        if (lower.endsWith(".msi")) return 120 + archBonus;
+        if (lower.endsWith(".exe")) return 90 + archBonus;
+        return -1;
+      }
+      if (lower.endsWith(".exe")) return 120 + archBonus;
+      if (lower.endsWith(".msi")) return 90 + archBonus;
       return -1;
     }
 
     if (os === "macos") {
-      if (lower.endsWith(".app.tar.gz") || lower.endsWith(".tar.gz")) return 100 + archBonus;
+      if (lower.endsWith(".app.tar.gz") || lower.endsWith(".tar.gz")) return 120 + archBonus;
       if (lower.endsWith(".dmg")) return 90 + archBonus;
       return -1;
     }
 
-    // Linux: prefer portable AppImage first (works across Arch/Ubuntu/Fedora/etc.), then deb/rpm
-    if (lower.endsWith(".appimage")) return 100 + archBonus;
-    if (lower.endsWith(".deb")) return 80 + archBonus;
+    if (pref === "deb") {
+      if (lower.endsWith(".deb")) return 120 + archBonus;
+      if (lower.endsWith(".appimage")) return 100 + archBonus;
+      if (lower.endsWith(".rpm")) return 75 + archBonus;
+      return -1;
+    }
+    if (pref === "rpm") {
+      if (lower.endsWith(".rpm")) return 120 + archBonus;
+      if (lower.endsWith(".appimage")) return 100 + archBonus;
+      if (lower.endsWith(".deb")) return 75 + archBonus;
+      return -1;
+    }
+
+    // Default / AppImage on Linux
+    if (lower.endsWith(".appimage")) return 120 + archBonus;
+    if (lower.endsWith(".deb")) return 85 + archBonus;
     if (lower.endsWith(".rpm")) return 75 + archBonus;
     return -1;
   };
@@ -137,6 +159,8 @@ export function useAutoUpdater() {
         return false;
       }
 
+      const preferredFormat = await invoke<string>("get_preferred_update_format").catch(() => null);
+
       // 1. Check recent GitHub releases for the newest version that includes an asset for this OS
       let gitHubLatestVersion: string | null = null;
       let gitHubReleaseData: any = null;
@@ -154,7 +178,7 @@ export function useAutoUpdater() {
               if (!rel || rel.draft || rel.prerelease || !rel.tag_name) continue;
               const ver = normalizeVersion(String(rel.tag_name));
               if (!isNewerVersion(currentVersion, ver)) continue;
-              const asset = pickPlatformReleaseAsset(rel.assets);
+              const asset = pickPlatformReleaseAsset(rel.assets, preferredFormat);
               if (!asset) continue;
               if (!gitHubLatestVersion || isNewerVersion(gitHubLatestVersion, ver)) {
                 gitHubLatestVersion = ver;

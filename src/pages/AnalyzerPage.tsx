@@ -16,6 +16,7 @@ interface AnalyzerPageProps {
   activeNode: FileNode | null;
   searchQuery: string;
   isScanning: boolean;
+  isPaused: boolean;
   isLoadingFolder: boolean;
   scanCount: number;
   scanStatusPath: string;
@@ -24,7 +25,8 @@ interface AnalyzerPageProps {
   onNavigate: (id: number) => void;
   onContextMenu: (e: React.MouseEvent, node: FileNode) => void;
   onBackToOrigin: () => void;
-  onCancelScan: () => void;
+  onPauseScan: () => void;
+  onResumeScan: () => void;
 }
 
 export const AnalyzerPage: React.FC<AnalyzerPageProps> = React.memo(
@@ -37,6 +39,7 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = React.memo(
     activeNode,
     searchQuery,
     isScanning,
+    isPaused,
     scanCount: _scanCount,
     isLoadingFolder,
     onHoverNode,
@@ -44,7 +47,8 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = React.memo(
     onNavigate,
     onContextMenu,
     onBackToOrigin,
-    onCancelScan,
+    onPauseScan,
+    onResumeScan,
   }) => {
     const [showHidden, setShowHidden] = useState<boolean>(() => {
       return localStorage.getItem("hyperdisk_show_hidden") !== "false";
@@ -77,9 +81,11 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = React.memo(
           breadcrumbIds={breadcrumbIds}
           totalItems={activeNode?.childIds?.length || 0}
           isScanning={isScanning}
+          isPaused={isPaused}
           onNavigate={onNavigate}
           onBackToOrigin={onBackToOrigin}
-          onCancelScan={onCancelScan}
+          onPauseScan={onPauseScan}
+          onResumeScan={onResumeScan}
         />
 
         <div className='flex-1 grid grid-cols-1 md:grid-cols-12 min-h-0 border-b border-surface-border'>
@@ -88,7 +94,7 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = React.memo(
               flatNodes={flatNodes}
               currentId={currentId}
               hoveredNode={hoveredNode}
-              isScanning={isScanning || isLoadingFolder}
+              isScanning={(isScanning && !isPaused) || isLoadingFolder}
               onHoverNode={onHoverNode}
               onNavigate={onNavigate}
             />
@@ -120,7 +126,7 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = React.memo(
               activeNode={activeNode}
               flatNodes={flatNodes}
               searchQuery={searchQuery}
-              isScanning={isScanning || isLoadingFolder}
+              isScanning={(isScanning && !isPaused) || isLoadingFolder}
               showHidden={showHidden}
               hoveredNode={hoveredNode}
               selectedNode={selectedNode}

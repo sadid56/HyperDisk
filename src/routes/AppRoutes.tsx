@@ -18,6 +18,7 @@ import { FileNode, SystemDrive, UserFolder, LargeFile, CleanupSuggestion, Duplic
 
 interface AppRoutesProps {
   isScanning: boolean;
+  isPaused: boolean;
   isLoadingFolder: boolean;
   toolError: boolean;
   hasScanData: boolean;
@@ -35,7 +36,8 @@ interface AppRoutesProps {
   onNavigate: (id: number) => void;
   onContextMenu: (e: React.MouseEvent, node: FileNode) => void;
   onScanPath: (path: string) => void;
-  onCancelScan: () => void;
+  onPauseScan: () => void;
+  onResumeScan: () => void;
   onSelectFolder: () => void;
   updater: any;
   drives: SystemDrive[];
@@ -58,6 +60,7 @@ interface AppRoutesProps {
 
 export const AppRoutes: React.FC<AppRoutesProps> = ({
   isScanning,
+  isPaused,
   hasScanData,
   isLoadingFolder,
   toolError,
@@ -75,7 +78,8 @@ export const AppRoutes: React.FC<AppRoutesProps> = ({
   onNavigate,
   onContextMenu,
   onScanPath,
-  onCancelScan,
+  onPauseScan,
+  onResumeScan,
   onSelectFolder,
   onBackToOrigin,
   updater,
@@ -137,6 +141,7 @@ export const AppRoutes: React.FC<AppRoutesProps> = ({
               activeNode={activeNode}
               searchQuery={searchQuery}
               isScanning={isScanning}
+              isPaused={isPaused}
               scanCount={scanCount}
               scanStatusPath={scanStatusPath}
               onHoverNode={onHoverNode}
@@ -144,7 +149,8 @@ export const AppRoutes: React.FC<AppRoutesProps> = ({
               onNavigate={onNavigate}
               onContextMenu={onContextMenu}
               onBackToOrigin={onBackToOrigin}
-              onCancelScan={onCancelScan}
+              onPauseScan={onPauseScan}
+              onResumeScan={onResumeScan}
             />
           ) : (
             <div className='flex-1 flex flex-col items-center justify-center p-8 text-center space-y-5 max-w-sm mx-auto my-auto select-none animate-in fade-in duration-200'>

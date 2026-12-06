@@ -174,6 +174,10 @@ pub fn apply_downloaded_update_and_restart(
     os::apply_downloaded_update_and_restart(app, installer_path)
 }
 
+pub fn get_preferred_update_format() -> &'static str {
+    os::get_preferred_update_format()
+}
+
 pub fn init_process_env() {
     os::init_process_env();
 }

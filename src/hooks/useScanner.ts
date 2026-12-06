@@ -117,6 +117,7 @@ export function useScanner() {
   const [currentId, setCurrentId] = useState<number | null>(null);
   const [breadcrumbIds, setBreadcrumbIds] = useState<number[]>([]);
   const [isScanning, setIsScanning] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
   const [loadingFolders, setLoadingFolders] = useState<number[]>([]);
   const [scanCount, setScanCount] = useState(0);
   const [scanStatusPath, setScanStatusPath] = useState("");
@@ -146,6 +147,7 @@ export function useScanner() {
     flushDeltas(tree, stream);
     closeStream(tree);
     setIsScanning(false);
+    setIsPaused(false);
   }, [flushDeltas]);
 
   const discardTree = useCallback(() => {
@@ -169,6 +171,7 @@ export function useScanner() {
     setHoveredId(null);
     setSelectedId(null);
     setScanCount(0);
+    setIsPaused(false);
     setLoadingFolders([]);
   }, []);
 
@@ -187,6 +190,7 @@ export function useScanner() {
     };
     treeRef.current = tree;
     setIsScanning(true);
+    setIsPaused(false);
     setScanStatusPath("Initializing scan...");
 
     const isCurrent = () => treeRef.current === tree && tree.stream === stream;
@@ -333,20 +337,47 @@ export function useScanner() {
     };
   }, []);
 
-  const cancelScan = useCallback(() => {
+  const pauseScan = useCallback(() => {
     const tree = treeRef.current;
     const stream = tree?.stream;
     if (!tree || !stream) return;
 
-    cancelNativeScan(tree, stream);
-    finishStream(tree, stream);
-    setScanStatusPath("Scan stopped");
-  }, [finishStream]);
+    setIsPaused(true);
+    setScanStatusPath("Scan paused");
+    if (stream.launch) {
+      void stream.launch
+        .then(() => {
+          if (treeRef.current === tree && tree.stream === stream) {
+            return invoke("pause_active_scan", { scanId: tree.id });
+          }
+        })
+        .catch(() => {});
+    }
+  }, []);
+
+  const resumeScan = useCallback(() => {
+    const tree = treeRef.current;
+    const stream = tree?.stream;
+    if (!tree || !stream) return;
+
+    setIsPaused(false);
+    setScanStatusPath("Resuming scan...");
+    if (stream.launch) {
+      void stream.launch
+        .then(() => {
+          if (treeRef.current === tree && tree.stream === stream) {
+            return invoke("resume_active_scan", { scanId: tree.id });
+          }
+        })
+        .catch(() => {});
+    }
+  }, []);
 
   const resetToDashboard = useCallback(() => {
     discardTree();
     resetView();
     setIsScanning(false);
+    setIsPaused(false);
     setScanStatusPath("");
   }, [discardTree, resetView]);
 
@@ -363,6 +394,7 @@ export function useScanner() {
     currentId,
     breadcrumbIds,
     isScanning,
+    isPaused,
     isLoadingFolder: currentId !== null && loadingFolders.includes(currentId),
     scanCount,
     scanStatusPath,
@@ -373,7 +405,8 @@ export function useScanner() {
     searchQuery,
     setSearchQuery,
     startScan,
-    cancelScan,
+    pauseScan,
+    resumeScan,
     selectFolderDialog,
     scanHomeFolder,
     navigateTo,

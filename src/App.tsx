@@ -30,6 +30,7 @@ export const App: React.FC = () => {
     currentId,
     breadcrumbIds,
     isScanning,
+    isPaused,
     scanCount,
     scanStatusPath,
     isLoadingFolder,
@@ -39,7 +40,8 @@ export const App: React.FC = () => {
     setSelectedNode,
     searchQuery,
     startScan,
-    cancelScan,
+    pauseScan,
+    resumeScan,
     selectFolderDialog,
     navigateTo,
     prepareRemoval,
@@ -318,6 +320,7 @@ export const App: React.FC = () => {
           toolError={toolError}
           isLoadingFolder={isLoadingFolder}
           isScanning={isScanning}
+          isPaused={isPaused}
           hasScanData={hasScanData}
           scanCount={scanCount}
           scanStatusPath={scanStatusPath}
@@ -333,7 +336,8 @@ export const App: React.FC = () => {
           onNavigate={handleNavigateTo}
           onContextMenu={handleContextMenu}
           onScanPath={handleScanPath}
-          onCancelScan={cancelScan}
+          onPauseScan={pauseScan}
+          onResumeScan={resumeScan}
           onSelectFolder={handleSelectFolder}
           onBackToOrigin={handleBackToOrigin}
           updater={updater}

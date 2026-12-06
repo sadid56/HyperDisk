@@ -123,30 +123,69 @@ pub fn configure_tray_icon(
     tray_builder.icon(tray_icon)
 }
 
+pub fn get_preferred_update_format() -> &'static str {
+    if let Ok(exe) = std::env::current_exe() {
+        let lower = exe.to_string_lossy().to_lowercase();
+        if lower.contains("\\program files\\") || lower.contains("\\program files (x86)\\") {
+            return "msi";
+        }
+    }
+    "exe"
+}
+
 pub fn apply_downloaded_update_and_restart(
     app: &tauri::AppHandle,
     installer_path: &str,
 ) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 
     let path = Path::new(installer_path);
     let lower = installer_path.to_lowercase();
+    let pid = std::process::id();
     let current_exe = std::env::current_exe()
         .map_err(|e| format!("Failed to locate current executable: {}", e))?;
     let exe_str = current_exe.to_string_lossy().to_string();
 
-    let bat_body = if lower.ends_with(".msi") {
+    let install_cmd = if lower.ends_with(".msi") {
         format!(
-            "@echo off\r\nping 127.0.0.1 -n 2 >nul\r\nmsiexec /i \"{}\" /passive\r\nstart \"\" \"{}\"\r\n",
-            installer_path, exe_str
+            "start \"\" /wait msiexec /i \"{}\" /passive /norestart",
+            installer_path
         )
     } else {
-        format!(
-            "@echo off\r\nping 127.0.0.1 -n 2 >nul\r\n\"{}\" /S\r\nstart \"\" \"{}\"\r\n",
-            installer_path, exe_str
-        )
+        format!("start \"\" /wait \"{}\" /S", installer_path)
     };
+
+    let bat_body = format!(
+        "@echo off\r\n\
+setlocal\r\n\
+set \"COUNT=0\"\r\n\
+:waitloop\r\n\
+tasklist /FI \"PID eq {pid}\" 2>nul | find \"{pid}\" >nul\r\n\
+if not errorlevel 1 (\r\n\
+  if %COUNT% LSS 30 (\r\n\
+    set /a COUNT+=1\r\n\
+    ping 127.0.0.1 -n 2 >nul\r\n\
+    goto waitloop\r\n\
+  )\r\n\
+)\r\n\
+{install_cmd}\r\n\
+ping 127.0.0.1 -n 2 >nul\r\n\
+del /f /q \"{installer_path}\" >nul 2>&1\r\n\
+if exist \"{exe_str}\" (\r\n\
+  start \"\" \"{exe_str}\"\r\n\
+) else if exist \"%LOCALAPPDATA%\\HyperDisk\\HyperDisk.exe\" (\r\n\
+  start \"\" \"%LOCALAPPDATA%\\HyperDisk\\HyperDisk.exe\"\r\n\
+) else if exist \"%ProgramFiles%\\HyperDisk\\HyperDisk.exe\" (\r\n\
+  start \"\" \"%ProgramFiles%\\HyperDisk\\HyperDisk.exe\"\r\n\
+)\r\n\
+del /f /q \"%~f0\" >nul 2>&1\r\n",
+        pid = pid,
+        install_cmd = install_cmd,
+        installer_path = installer_path,
+        exe_str = exe_str,
+    );
 
     let bat_path = path
         .parent()
@@ -156,8 +195,8 @@ pub fn apply_downloaded_update_and_restart(
         .map_err(|e| format!("Failed to write Windows update script: {}", e))?;
 
     std::process::Command::new("cmd")
-        .args(["/C", &bat_path.to_string_lossy()])
-        .creation_flags(CREATE_NO_WINDOW)
+        .args(["/C", "call", &bat_path.to_string_lossy()])
+        .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
         .spawn()
         .map_err(|e| format!("Failed to launch Windows updater: {}", e))?;
 

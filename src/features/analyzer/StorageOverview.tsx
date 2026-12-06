@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useMemo, useCallback } from "react";
-import { ArrowLeft, ChevronRight, Folder, Layers, Square } from "lucide-react";
+import { ArrowLeft, ChevronRight, Folder, Layers, Pause, Play } from "lucide-react";
 import { FileNode } from "../../types";
 import { formatBytes } from "../../utils/formatters";
 import { Button } from "../../components/ui/Button";
@@ -11,9 +11,11 @@ interface StorageOverviewProps {
   breadcrumbIds: number[];
   totalItems: number;
   isScanning?: boolean;
+  isPaused?: boolean;
   onNavigate: (nodeId: number) => void;
   onBackToOrigin: () => void;
-  onCancelScan?: () => void;
+  onPauseScan?: () => void;
+  onResumeScan?: () => void;
 }
 
 interface BreadcrumbBarProps {
@@ -92,7 +94,18 @@ const BreadcrumbBar = React.memo<BreadcrumbBarProps>(({ nodes, pathKey, isEmpty,
 BreadcrumbBar.displayName = "BreadcrumbBar";
 
 export const StorageOverview: React.FC<StorageOverviewProps> = React.memo(
-  ({ activeNode, flatNodes, breadcrumbIds, totalItems, isScanning = false, onNavigate, onBackToOrigin, onCancelScan }) => {
+  ({
+    activeNode,
+    flatNodes,
+    breadcrumbIds,
+    totalItems,
+    isScanning = false,
+    isPaused = false,
+    onNavigate,
+    onBackToOrigin,
+    onPauseScan,
+    onResumeScan,
+  }) => {
     const breadcrumbNodes = useMemo(() => {
       const nodes: FileNode[] = [];
       for (let i = 0; i < breadcrumbIds.length; i++) {
@@ -147,17 +160,30 @@ export const StorageOverview: React.FC<StorageOverviewProps> = React.memo(
             </span>
           </div>
 
-          {isScanning && onCancelScan && (
-            <Button
-              variant='outline'
-              size='sm'
-              onClick={onCancelScan}
-              leftIcon={<Square className='w-3 h-3 fill-current' />}
-              className='h-7 px-2.5 text-[11px] border-danger/30 text-danger hover:bg-danger/10 hover:border-danger/50 shrink-0'
-            >
-              Stop Scan
-            </Button>
-          )}
+          {isScanning &&
+            (isPaused
+              ? onResumeScan && (
+                  <Button
+                    variant='outline'
+                    size='sm'
+                    onClick={onResumeScan}
+                    leftIcon={<Play className='w-3 h-3 fill-current' />}
+                    className='h-7 px-2.5 text-[11px] bg-accent-soft border-accent/25 text-accent hover:bg-accent-soft/80 shrink-0'
+                  >
+                    Continue
+                  </Button>
+                )
+              : onPauseScan && (
+                  <Button
+                    variant='outline'
+                    size='sm'
+                    onClick={onPauseScan}
+                    leftIcon={<Pause className='w-3 h-3' />}
+                    className='h-7 px-2.5 text-[11px] shrink-0'
+                  >
+                    Pause
+                  </Button>
+                ))}
         </div>
       </div>
     );

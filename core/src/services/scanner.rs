@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Instant;
 use tauri::{AppHandle, Emitter};
 
@@ -31,13 +31,17 @@ pub fn scanner_worker_threads() -> usize {
 
 fn get_scanner_pool() -> &'static rayon::ThreadPool {
     SCANNER_POOL.get_or_init(|| {
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(scanner_worker_threads())
-            .thread_name(|idx| format!("hyperdisk-scan-{}", idx))
-            .start_handler(|_| crate::platform::set_low_thread_priority())
-            .build()
-            .expect("Failed to initialize scanner thread pool")
+        build_scan_stream_pool().expect("Failed to initialize scanner thread pool")
     })
+}
+
+fn build_scan_stream_pool() -> Result<rayon::ThreadPool, String> {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(scanner_worker_threads())
+        .thread_name(|idx| format!("hyperdisk-scan-{}", idx))
+        .start_handler(|_| crate::platform::set_low_thread_priority())
+        .build()
+        .map_err(|e| format!("Failed to build scanner thread pool: {}", e))
 }
 
 /// Runs a closure inside the dedicated CPU-capped, low-priority scanner pool.
@@ -141,7 +145,7 @@ impl ScanCache {
             .unwrap_or_else(|e| e.into_inner())
             .replace(Arc::clone(&session));
         if let Some(previous) = previous {
-            previous.cancelled.store(true, Ordering::Relaxed);
+            previous.cancel();
         }
         session
     }
@@ -155,9 +159,21 @@ impl ScanCache {
             .filter(|session| session.id.as_deref() == Some(id))
     }
 
+    pub(crate) fn pause_active_scan(&self, id: &str) {
+        if let Some(session) = self.session(id) {
+            session.pause();
+        }
+    }
+
+    pub(crate) fn resume_active_scan(&self, id: &str) {
+        if let Some(session) = self.session(id) {
+            session.resume();
+        }
+    }
+
     pub(crate) fn cancel_active_scan(&self, id: &str) {
         if let Some(session) = self.session(id) {
-            session.cancelled.store(true, Ordering::Relaxed);
+            session.cancel();
         }
     }
 
@@ -174,7 +190,7 @@ impl ScanCache {
             .unwrap_or_else(|e| e.into_inner())
             .take()
         {
-            prev.cancelled.store(true, Ordering::Relaxed);
+            prev.cancel();
         }
     }
 
@@ -187,11 +203,46 @@ impl ScanCache {
 pub(crate) struct ScanSession {
     id: Option<String>,
     cancelled: AtomicBool,
+    paused: AtomicBool,
+    pause_lock: Mutex<()>,
+    pause_cv: Condvar,
     nodes: Mutex<Vec<FileNode>>,
     tree: Mutex<Option<CachedTree>>,
 }
 
 impl ScanSession {
+    pub(crate) fn pause(&self) {
+        self.paused.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn resume(&self) {
+        let _guard = self.pause_lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.paused.store(false, Ordering::Release);
+        self.pause_cv.notify_all();
+    }
+
+    pub(crate) fn cancel(&self) {
+        let _guard = self.pause_lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.cancelled.store(true, Ordering::Release);
+        self.paused.store(false, Ordering::Release);
+        self.pause_cv.notify_all();
+    }
+
+    #[inline]
+    pub(crate) fn wait_if_paused(&self) -> bool {
+        if self.cancelled.load(Ordering::Relaxed) {
+            return true;
+        }
+        if !self.paused.load(Ordering::Acquire) {
+            return false;
+        }
+        let mut guard = self.pause_lock.lock().unwrap_or_else(|e| e.into_inner());
+        while self.paused.load(Ordering::Acquire) && !self.cancelled.load(Ordering::Acquire) {
+            guard = self.pause_cv.wait(guard).unwrap_or_else(|e| e.into_inner());
+        }
+        self.cancelled.load(Ordering::Acquire)
+    }
+
     pub fn invalidate_tree(&self) {
         let mut guard = self.tree.lock().unwrap_or_else(|e| e.into_inner());
         *guard = None;
@@ -604,13 +655,11 @@ fn sum_dir_zero_alloc(
     dir_path: &Path,
     seen: &SeenInodes,
     root_dev: Option<u64>,
-    cancel: Option<&AtomicBool>,
+    session: Option<&ScanSession>,
     stream_ctx: Option<(&LiveStreamContext<'_>, usize)>,
 ) -> u64 {
-    if let Some(flag) = cancel {
-        if flag.load(Ordering::Relaxed) {
-            return 0;
-        }
+    if session.is_some_and(ScanSession::wait_if_paused) {
+        return 0;
     }
 
     let (direct_bytes, subdirs, item_count) = read_directory_size_only_fast(dir_path, seen, root_dev);
@@ -622,12 +671,12 @@ fn sum_dir_zero_alloc(
     let sub_sum: u64 = if subdirs.len() > 1 {
         subdirs
             .into_par_iter()
-            .map(|sub| sum_dir_zero_alloc(&sub, seen, root_dev, cancel, stream_ctx))
+            .map(|sub| sum_dir_zero_alloc(&sub, seen, root_dev, session, stream_ctx))
             .sum()
     } else {
         subdirs
             .into_iter()
-            .map(|sub| sum_dir_zero_alloc(&sub, seen, root_dev, cancel, stream_ctx))
+            .map(|sub| sum_dir_zero_alloc(&sub, seen, root_dev, session, stream_ctx))
             .sum()
     };
 
@@ -639,14 +688,12 @@ fn walk_tree_cached(
     depth: u32,
     seen: &SeenInodes,
     root_dev: Option<u64>,
-    cancel: Option<&AtomicBool>,
+    session: Option<&ScanSession>,
     cache_map: &Mutex<HashMap<PathBuf, CachedDir>>,
     stream_ctx: Option<(&LiveStreamContext<'_>, usize)>,
 ) -> u64 {
-    if let Some(flag) = cancel {
-        if flag.load(Ordering::Relaxed) {
-            return 0;
-        }
+    if session.is_some_and(ScanSession::wait_if_paused) {
+        return 0;
     }
 
     let entries = read_directory_entries_fast(dir_path, seen, root_dev);
@@ -669,7 +716,7 @@ fn walk_tree_cached(
                 if is_sym {
                     (name, true, 0)
                 } else if next_depth > CACHE_MAX_DEPTH {
-                    let sz = sum_dir_zero_alloc(&sub_path, seen, root_dev, cancel, stream_ctx);
+                    let sz = sum_dir_zero_alloc(&sub_path, seen, root_dev, session, stream_ctx);
                     (name, false, sz)
                 } else {
                     let sz = walk_tree_cached(
@@ -677,7 +724,7 @@ fn walk_tree_cached(
                         next_depth,
                         seen,
                         root_dev,
-                        cancel,
+                        session,
                         cache_map,
                         stream_ctx,
                     );
@@ -693,7 +740,7 @@ fn walk_tree_cached(
                 if is_sym {
                     (name, true, 0)
                 } else if next_depth > CACHE_MAX_DEPTH {
-                    let sz = sum_dir_zero_alloc(&sub_path, seen, root_dev, cancel, stream_ctx);
+                    let sz = sum_dir_zero_alloc(&sub_path, seen, root_dev, session, stream_ctx);
                     (name, false, sz)
                 } else {
                     let sz = walk_tree_cached(
@@ -701,7 +748,7 @@ fn walk_tree_cached(
                         next_depth,
                         seen,
                         root_dev,
-                        cancel,
+                        session,
                         cache_map,
                         stream_ctx,
                     );
@@ -810,7 +857,7 @@ impl Scanner {
 
         let root_size = run_in_scanner_pool(|| {
             walk_tree_cached(
-                root_path, 0, &seen, root_dev, Some(&session.cancelled), &cache_map, None,
+                root_path, 0, &seen, root_dev, Some(session), &cache_map, None,
             )
         });
 
@@ -1019,7 +1066,8 @@ impl Scanner {
         };
 
         let cache_map: Mutex<HashMap<PathBuf, CachedDir>> = Mutex::new(HashMap::new());
-        let dir_final_sizes: Vec<(usize, String, bool, u64)> = run_in_scanner_pool(|| {
+        let scan_pool = build_scan_stream_pool()?;
+        let dir_final_sizes: Vec<(usize, String, bool, u64)> = scan_pool.install(|| {
             if dir_tasks.len() > 1 {
                 dir_tasks
                     .into_par_iter()
@@ -1032,7 +1080,7 @@ impl Scanner {
                                 1,
                                 &seen,
                                 root_dev,
-                                Some(cancel),
+                                Some(session),
                                 &cache_map,
                                 Some((&stream_ctx, id)),
                             )
@@ -1053,7 +1101,7 @@ impl Scanner {
                                 1,
                                 &seen,
                                 root_dev,
-                                Some(cancel),
+                                Some(session),
                                 &cache_map,
                                 Some((&stream_ctx, id)),
                             )
@@ -1381,5 +1429,35 @@ mod tests {
         assert!(matches!(res, Err(ref e) if e == "Scan cancelled"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pause_resume_and_cancel_while_paused_work_cleanly() {
+        let cache = ScanCache::new();
+        let session = cache.begin_scan(Some("pause-test".to_string()));
+
+        // 1. Pause blocks wait_if_paused until resume() is called
+        cache.pause_active_scan("pause-test");
+        let s1 = Arc::clone(&session);
+        let handle1 = std::thread::spawn(move || s1.wait_if_paused());
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        assert!(!handle1.is_finished(), "wait_if_paused should block while paused");
+        cache.resume_active_scan("pause-test");
+        assert!(
+            !handle1.join().unwrap(),
+            "resumed wait_if_paused must return false (not cancelled)"
+        );
+
+        // 2. Calling cancel() while paused wakes wait_if_paused immediately and returns true
+        cache.pause_active_scan("pause-test");
+        let s2 = Arc::clone(&session);
+        let handle2 = std::thread::spawn(move || s2.wait_if_paused());
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        assert!(!handle2.is_finished(), "wait_if_paused should block while paused");
+        cache.cancel_active_scan("pause-test");
+        assert!(
+            handle2.join().unwrap(),
+            "cancelled wait_if_paused while paused must wake and return true"
+        );
     }
 }

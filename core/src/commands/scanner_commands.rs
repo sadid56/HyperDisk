@@ -44,6 +44,16 @@ pub fn scan_folder_live(
 }
 
 #[tauri::command]
+pub fn pause_active_scan(cache: tauri::State<'_, ScanCache>, scan_id: String) {
+    cache.pause_active_scan(&scan_id);
+}
+
+#[tauri::command]
+pub fn resume_active_scan(cache: tauri::State<'_, ScanCache>, scan_id: String) {
+    cache.resume_active_scan(&scan_id);
+}
+
+#[tauri::command]
 pub fn cancel_active_scan(cache: tauri::State<'_, ScanCache>, scan_id: String) {
     cache.cancel_active_scan(&scan_id);
 }

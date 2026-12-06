@@ -244,4 +244,8 @@ pub fn apply_downloaded_update_and_restart(
     Ok(())
 }
 
+pub fn get_preferred_update_format() -> &'static str {
+    "tar.gz"
+}
+
 pub fn init_process_env() {}
